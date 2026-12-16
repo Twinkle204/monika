@@ -1,0 +1,390 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+using Map = System.Collections.Generic.Dictionary<string, object>;
+
+partial class Desktop {
+    static readonly string Folder = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
+    static readonly string Root = Path.GetFullPath(Path.Combine(Folder, "../.."));
+    static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+    static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength=64000000 };
+    static readonly string Verification = Path.Combine(Root, ".tmp", "verification");
+    static bool smoke;
+    Window pet, chat;
+    StreamWriter commands;
+    bool closing, watching, local, busy, muted, ready;
+    string summary = "", micIssue = "", activity = "", emotion = "neutral";
+    TextBlock pending;
+    Map poses = new Map();
+    static readonly Dictionary<string,string> Expressions = new Dictionary<string,string> {
+        {"neutral","(・ω・)"}, {"happy","(＾▽＾)"}, {"shy","(〃ω〃)"}, {"worried","(・_・;)"},
+        {"sad","(；ω；)"}, {"surprised","(°Ｏ°)"}, {"thinking","(・_・)？"}
+    };
+    static readonly bool HasModel = File.Exists(Path.Combine(Root, "assets/models/Monica/Monica.model3.json"));
+    Brush face;
+    readonly DispatcherTimer hintTimer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(5) };
+    readonly DispatcherTimer motion = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(75) };
+    readonly TranslateTransform offset = new TranslateTransform();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    Puppet puppet;
+    double intensity=.5, lastFrame, lastMove, voiceStart;
+    double[] levels;
+    Point lastPoint;
+    bool follow=true;
+
+    static void Log(string message) {
+        try {
+            string logDir = Path.Combine(smoke ? Verification : Root, "logs");
+            Directory.CreateDirectory(logDir);
+            File.AppendAllText(Path.Combine(logDir, "monika.log"),
+                DateTimeOffset.Now.ToString("o") + " 界面 " + message + Environment.NewLine, Utf8);
+        } catch {}
+    }
+    static void Fatal(Exception error) {
+        Log(error.GetType().Name);
+        if (smoke) {
+            Directory.CreateDirectory(Verification);
+            File.WriteAllText(Path.Combine(Verification, "result.txt"), error.ToString(), Utf8);
+        } else MessageBox.Show("启动失败，请检查 Node.js、界面文件和角色原图。\n" + error.GetType().Name, "莫妮卡");
+    }
+
+    [STAThread]
+    static int Main(string[] args) {
+        smoke = Array.IndexOf(args, "--smoke") >= 0;
+        bool first;
+        using (var single = new Mutex(true, smoke ? "Local\\MonikaSmoke" : "Local\\MonikaDesktop", out first)) {
+            if (!first) {
+                if (!smoke) MessageBox.Show("莫妮卡已经在运行，可以从系统托盘打开聊天。", "莫妮卡");
+                return smoke ? 1 : 0;
+            }
+            var desktop = new Desktop();
+            try {
+                var app = new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
+                desktop.Start();
+                return app.Run();
+            } catch (Exception error) { Fatal(error); return 1; }
+            finally { desktop.Dispose(); }
+        }
+    }
+
+    static Window Load(string name) {
+        using (var input = File.OpenRead(Path.Combine(Folder, "ui", name + ".xaml")))
+            return (Window)XamlReader.Load(input);
+    }
+    T C<T>(string id) where T:class { return (T)chat.FindName(id); }
+    T P<T>(string id) where T:class { return (T)pet.FindName(id); }
+    static Brush Ink(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
+    BitmapImage Picture(string key) {
+        string dir = Path.Combine(Root, "character");
+        if (!Directory.Exists(dir)) return null;
+        string file = Path.Combine(dir, key + ".png");
+        if (poses.ContainsKey(key)) {
+            var matches = Directory.GetFiles(dir, "* " + ((object[])poses[key])[0] + ".png");
+            if (matches.Length != 1) return null;
+            file = matches[0];
+        }
+        if (!File.Exists(file)) return null;
+        var img = new BitmapImage();
+        img.BeginInit();
+        img.CacheOption = BitmapCacheOption.OnLoad;
+        img.UriSource = new Uri(file);
+        img.EndInit();
+        img.Freeze();
+        return img;
+    }
+
+    void Start() {
+        pet = Load("Pet");
+        chat = Load("Chat");
+        var layout = Path.Combine(Folder, "ui/poses.json");
+        if (File.Exists(layout)) poses = (Map)Json.DeserializeObject(File.ReadAllText(layout, Utf8));
+        var avatar = Picture("neutral");
+        face = avatar == null ? Ink("#D9BA77") : new ImageBrush(avatar) {
+            Viewbox = new Rect(.19, .12, .65, .52), Stretch=Stretch.UniformToFill
+        };
+        if (!HasModel && avatar == null) {
+            pet.Height = 176;
+            P<Canvas>("Figure").Height = 88;
+        }
+        C<System.Windows.Shapes.Ellipse>("Avatar").Fill = face;
+        var area = SystemParameters.WorkArea;
+        pet.Left = area.Right - pet.Width - 16;
+        pet.Top = area.Bottom - pet.Height - 8;
+        chat.Height = Math.Min(chat.Height, area.Height - 16);
+        P<Canvas>("Figure").RenderTransform = offset;
+        motion.Tick += delegate { Animate(); };
+        if (SystemParameters.ClientAreaAnimation) motion.Start();
+        hintTimer.Tick += delegate { hintTimer.Stop(); P<Border>("Hint").Visibility = Visibility.Collapsed; };
+        Pose("neutral", .5);
+        Bind();
+        pet.Show();
+        CreateTray();
+        StartServices();
+    }
+
+    void StartServices() {
+        commands = new StreamWriter(Console.OpenStandardOutput(), Utf8) { AutoFlush=true };
+        new Thread(() => {
+            using (var input = new StreamReader(Console.OpenStandardInput(), Utf8)) {
+                while (!closing) {
+                    string data = input.ReadLine();
+                    if (closing) return;
+                    pet.Dispatcher.BeginInvoke(new Action(() => {
+                        if (closing) return;
+                        if (data == null) {
+                            if (smoke) Fail(new Exception("Node service exited"));
+                            else { Log("本地服务意外退出"); Application.Current.Shutdown(1); }
+                            return;
+                        }
+                        try {
+                            var line = (Map)Json.DeserializeObject(data);
+                            Receive((string)line["event"], line["value"]);
+                        } catch (Exception e) {
+                            if (smoke) Fail(e);
+                            else { Log(e.GetType().Name); Notice("界面更新失败，请检查本地服务与角色素材。"); }
+                        }
+                    }));
+                    if (data == null) return;
+                }
+            }
+        }) { IsBackground = true }.Start();
+    }
+    void Send(string action, object value = null) {
+        if (closing || commands == null) return;
+        try { commands.WriteLine(Json.Serialize(new { action, value })); }
+        catch (IOException) { Notice("服务连接中断，请重启莫妮卡。"); }
+    }
+
+    void Receive(string kind, object value) {
+        var v = value as Map;
+        switch (kind) {
+            case "model":
+                try {
+                    UseModel(Json.ConvertToType<Puppet.Model>(value));
+                } catch(Exception e) { StaticPortrait(e); }
+                break;
+            case "init":
+                ready = true;
+                local = (bool)v["local"];
+                summary = (string)v["summary"];
+                muted = (bool)v["muted"];
+                micIssue = (string)v["micIssue"];
+                C<Button>("Mute").IsEnabled = !(bool)v["ttsOff"];
+                var notices = Array.ConvertAll((object[])v["notices"], n => (string)n);
+                C<TextBlock>("Config").Text = notices.Length == 0 ? "服务配置已填写，连接状态以实际请求为准。" : string.Join("\n", notices);
+                History((object[])v["history"], (string)v["name"]);
+                if (notices.Length > 0) {
+                    Banner(local ? "当前为本地陪伴 · 点击查看缺少的配置" : "部分服务未配置 · 点击查看");
+                    Hint("点击我聊天 · 可在设置中查看配置");
+                }
+                BindKeys((string)v["ptt"], (string)v["stop"]);
+                Status("");
+                Send("ready");
+                if (smoke) RunChecks();
+                break;
+            case "watch":
+                watching = (bool)v["enabled"];
+                Status(activity);
+                var error = (string)v["error"];
+                if (error != "") Notice(error);
+                else if (C<TextBlock>("NoticeText").Text.StartsWith("看屏幕")) Banner("");
+                break;
+            case "question":
+                if (C<TextBlock>("NoticeText").Text.StartsWith("对话 ·")) Banner("");
+                Status("正在想…");
+                Bubble((string)value, true);
+                pending = Bubble("…", false);
+                Pose("thinking", .5);
+                break;
+            case "partial":
+                if (pending != null) pending.Text = (string)value;
+                C<ScrollViewer>("Scroll").ScrollToEnd();
+                break;
+            case "reply":
+                if (pending == null) Bubble((string)v["speech"], false);
+                else pending.Text = (string)v["speech"];
+                pending = null;
+                Pose((string)v["emotion"], Convert.ToDouble(v["intensity"]));
+                C<ScrollViewer>("Scroll").ScrollToEnd();
+                break;
+            case "idle": busy = false; Status(""); break;
+            case "memory": summary = (string)value; break;
+            case "audio":
+                if (!muted && !ignoreAudio) Play(Convert.FromBase64String((string)value));
+                break;
+            case "save": case "clear":
+                summary = (string)value;
+                if (kind == "clear") {
+                    StopVoice();
+                    C<TextBox>("Notes").Clear();
+                    History(new object[0], "");
+                    Pose("neutral", .5);
+                }
+                Edit(false);
+                break;
+            case "notice": Notice((string)value); break;
+        }
+    }
+
+    void UseModel(Puppet.Model model) {
+        if(model==null) throw new InvalidDataException("No Cubism geometry");
+        puppet=new Puppet(Path.Combine(Root,"assets/models/Monica"),model,576);
+        puppet.Render();
+        P<Border>("TextPet").Visibility=Visibility.Collapsed;
+        var body=P<Image>("Portrait");
+        body.Source=puppet.image;
+        body.Width=187; body.Height=272;
+        body.RenderTransform=Transform.Identity;
+        body.Clip=null;
+        Canvas.SetLeft(body,25.5); Canvas.SetTop(body,-12);
+        offset.Y=0;
+        var figure=P<Canvas>("Figure");
+        figure.ToolTip="点击聊天 · 拖动移动 · 右键试表情";
+        figure.ContextMenu=FigureMenu();
+        lastFrame=clock.Elapsed.TotalSeconds;
+        motion.Interval=TimeSpan.FromMilliseconds(33);
+        motion.Start();
+    }
+
+    void StaticPortrait(Exception error) {
+        if(smoke) { Fail(error); return; }
+        Log("Live2D 回退到静态立绘 "+error.GetType().Name);
+        puppet=null;
+        motion.Interval=TimeSpan.FromMilliseconds(75);
+        if(!SystemParameters.ClientAreaAnimation) motion.Stop();
+        P<Canvas>("Figure").ContextMenu=null;
+        P<Canvas>("Figure").ToolTip="点击聊天 · 拖动移动";
+        Pose(emotion,intensity);
+        Hint("动态模型加载失败，已切换到备用显示");
+    }
+
+    void Animate() {
+        if(!pet.IsVisible || closing) return;
+        double t=clock.Elapsed.TotalSeconds;
+        if(puppet==null) {
+            offset.Y = activity == "朗读中" ? -3 + 2.8 * Math.Cos(10*t) : -2 + 2 * Math.Cos(1.25*t);
+            return;
+        }
+        try {
+            double x=0,y=0;
+            if(follow) {
+                var cursor=Forms.Cursor.Position;
+                Point point=P<Canvas>("Figure").PointFromScreen(new Point(cursor.X,cursor.Y));
+                if(point!=lastPoint) {lastMove=t;lastPoint=point;}
+                double attention=Math.Max(0,Math.Min(1,7-(t-lastMove)));
+                double dx=point.X-121,dy=point.Y-94;
+                x=attention*dx/Math.Sqrt(dx*dx+170*170);
+                y=attention*dy/Math.Sqrt(dy*dy+128*128);
+            }
+            int frame=(int)((t-voiceStart)*30);
+            double level=player==null ? 0 : levels==null ? .44+.31*Math.Sin(16*t) :
+                frame>=0 && frame<levels.Length ? levels[frame] : 0;
+            puppet.pose.Step(t-lastFrame,x,y,emotion,intensity,level);
+            lastFrame=t;
+            puppet.Render();
+        } catch(Exception e) { StaticPortrait(e); }
+    }
+
+    void Pose(string key, double strength) {
+        emotion=key;
+        intensity=strength;
+        if(puppet!=null) return;
+        var body = P<Image>("Portrait");
+        string pictureKey = key;
+        var img = Picture(pictureKey);
+        if (img == null && key != "neutral") {
+            pictureKey = "neutral";
+            img = Picture(pictureKey);
+        }
+        body.Source = img;
+        P<Border>("TextPet").Visibility = img == null ? Visibility.Visible : Visibility.Collapsed;
+        if (img == null) {
+            P<TextBlock>("Expression").Text = Expressions[key];
+            return;
+        }
+        if (!poses.ContainsKey(pictureKey)) {
+            body.Clip = null;
+            body.RenderTransform = Transform.Identity;
+            body.Width = 220;
+            body.Height = P<Canvas>("Figure").Height - 10;
+            Canvas.SetLeft(body,9);
+            Canvas.SetTop(body,10);
+            return;
+        }
+        var pose = (object[])poses[pictureKey];
+        body.Width = img.PixelWidth;
+        body.Height = img.PixelHeight;
+        body.Clip = Geometry.Parse((string)pose[4]);
+        double scale = (242 + intensity * 9) / ((int)pose[3] - (int)pose[2]);
+        body.RenderTransform = new ScaleTransform(scale, scale);
+        Canvas.SetLeft(body, 119 - (int)pose[1] * scale);
+        Canvas.SetTop(body, 260 - (int)pose[3] * scale);
+    }
+    TextBlock Bubble(string text, bool mine) {
+        var row = new StackPanel { Orientation=Orientation.Horizontal,
+            HorizontalAlignment=mine ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin=new Thickness(0,6,0,6) };
+        if (!mine) row.Children.Add(new System.Windows.Shapes.Ellipse { Width=28, Height=28, Fill=face,
+            VerticalAlignment=VerticalAlignment.Bottom, Margin=new Thickness(0,0,9,0) });
+        var message = new TextBlock { Text=text, TextWrapping=TextWrapping.Wrap, MaxWidth=254, LineHeight=24,
+            Foreground=mine ? Brushes.White : Ink("#263F50") };
+        row.Children.Add(new Border { Background=mine ? Ink("#27596B") : Brushes.White,
+            BorderBrush=mine ? Brushes.Transparent : Ink("#EBE3D5"), BorderThickness=new Thickness(1),
+            CornerRadius=mine ? new CornerRadius(16,16,4,16) : new CornerRadius(16,16,16,4),
+            Padding=new Thickness(13,9,13,9), Child=message });
+        C<StackPanel>("Thread").Children.Add(row);
+        C<ScrollViewer>("Scroll").ScrollToEnd();
+        return message;
+    }
+    void History(object[] items, string name) {
+        var list = C<StackPanel>("Thread").Children;
+        list.Clear();
+        list.Add(new TextBlock {
+            Text=items.Length > 0 ? "✧   最近的对话   ✧" : "✧   " + DateTime.Now.ToString("M月d日  ddd") + "   ✧",
+            Foreground=Ink("#8C7C62"), FontSize=12, HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(0,10,0,14) });
+        foreach (Map turn in items) { Bubble((string)turn["user"], true); Bubble((string)turn["speech"], false); }
+        if (items.Length == 0) Bubble((name.Length == 0 ? "" : name + "，") + "那个……我在这里。\n想说什么都可以，我会听的。", false);
+    }
+    void Banner(string text) {
+        C<TextBlock>("NoticeText").Text = text;
+        C<Border>("Notice").Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+    void Hint(string text) {
+        P<TextBlock>("HintText").Text = text;
+        P<Border>("Hint").Visibility = Visibility.Visible;
+        hintTimer.Stop();
+        hintTimer.Start();
+    }
+    void Notice(string text) {
+        Banner(text);
+        if (!chat.IsVisible) Hint(text);
+        if (C<Border>("Editor").IsVisible) C<TextBlock>("Feedback").Text = text;
+    }
+    void Status(string text) {
+        activity = text;
+        C<TextBlock>("Presence").Text = text != "" ? text : !ready ? "服务未就绪" : local ? "本地陪伴" : "陪伴中";
+        P<TextBlock>("PetState").Text = watching ? "正在看屏幕" : text == "" ? "陪伴中" : text;
+        P<System.Windows.Shapes.Ellipse>("Dot").Fill = Ink(watching ? "#169472" : "#8BA0AB");
+        C<Button>("Watch").Content = watching ? "正在看屏幕" : "看屏幕";
+        C<Button>("Watch").Background = Ink(watching ? "#D7EEE2" : "#EDECE5");
+        C<Button>("Watch").ToolTip = watching ? "暂停并清除画面摘要" : "开启后，鼠标所在显示器的截图会发送至视觉接口";
+        C<Button>("Mute").Content = muted ? "朗读关" : "朗读开";
+        C<Button>("Send").IsEnabled = ready && !busy && mic == null;
+        C<Button>("Mic").IsEnabled = ready && !busy;
+        C<Button>("Mic").Background = Ink(mic == null ? "#F1F2EB" : "#F5CEBE");
+        if (tray != null) {
+            tray.Text = "莫妮卡 · " + (watching ? "正在看屏幕" : "屏幕已暂停");
+            watchItem.Text = watching ? "暂停看屏幕" : "继续看屏幕";
+        }
+    }
+}
