@@ -24,7 +24,7 @@ partial class Desktop {
     Window pet, chat;
     StreamWriter commands;
     bool closing, watching, local, busy, muted, ready;
-    string summary = "", micIssue = "", activity = "", emotion = "neutral";
+    string micIssue = "", activity = "", emotion = "neutral";
     TextBlock pending;
     Map poses = new Map();
     static readonly Dictionary<string,string> Expressions = new Dictionary<string,string> {
@@ -200,7 +200,9 @@ partial class Desktop {
                 privateMode=(bool)v["private"];
                 interval=(int)v["interval"];
                 local=(bool)v["local"];
-                summary=(string)v["summary"];
+                entries=(object[])v["entries"];
+                memoryError=(string)v["memoryError"];
+                S<TextBlock>("LegacyInfo").Visibility=(bool)v["legacy"]?Visibility.Visible:Visibility.Collapsed;
                 micIssue=(string)v["micIssue"];
                 ttsOff=(bool)v["ttsOff"];
                 C<Button>("Mute").IsEnabled=!ttsOff;
@@ -252,24 +254,14 @@ partial class Desktop {
                 break;
             case "idle": busy = false; Status(""); break;
             case "memory":
-                if(settings.IsVisible && S<TextBox>("Notes").Text==summary) S<TextBox>("Notes").Text=(string)value;
-                summary = (string)value;
+                entries=(object[])value;
+                if(settings.IsVisible) FilterMemory();
                 break;
             case "audio":
                 if (!muted && !ignoreAudio) Play(Convert.FromBase64String((string)value));
                 break;
-            case "save": case "clear":
-                summary = (string)value;
-                if (kind == "clear") {
-                    StopVoice();
-                    S<TextBox>("Notes").Clear();
-                    History(new object[0], "");
-                    Pose("neutral", .5);
-                }
-                S<TextBox>("Notes").Text=summary;
-                erase=false;
-                S<Button>("Erase").Content="清空全部记忆";
-                Feedback(kind=="clear"?"本地记忆已清空。":"记忆摘要已保存。",false);
+            case "managed":
+                MemorySaved(v);
                 break;
             case "notice": Notice((string)value); break;
         }

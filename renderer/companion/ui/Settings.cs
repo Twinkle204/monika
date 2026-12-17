@@ -42,15 +42,7 @@ partial class Desktop {
             Feedback("正在测试已保存的对话接口…",false);
             Send("testConnection");
         };
-        S<Button>("Save").Click+=delegate { Send("save",S<TextBox>("Notes").Text); };
-        S<Button>("Erase").Click+=delegate {
-            if(erase) Send("clear");
-            else {
-                erase=true;
-                S<Button>("Erase").Content="确认清空";
-                Feedback("摘要和最近对话都会删除，无法恢复。",true);
-            }
-        };
+        BindMemory();
         S<Slider>("PetSize").ValueChanged+=delegate { S<TextBlock>("SizeValue").Text=S<Slider>("PetSize").Value+"%"; };
         S<Slider>("PetOpacity").ValueChanged+=delegate { S<TextBlock>("OpacityValue").Text=S<Slider>("PetOpacity").Value+"%"; };
         foreach(string s in services) {
@@ -98,9 +90,8 @@ partial class Desktop {
         S<TextBlock>("PageTitle").Text=pages[page];
         S<ScrollViewer>("PageScroll").ScrollToTop();
         S<Button>("Apply").Visibility=page==4?Visibility.Collapsed:Visibility.Visible;
-        erase=false;
-        S<Button>("Erase").Content="清空全部记忆";
-        Feedback(page==4?(privateMode?"无痕模式下不访问记忆。":"摘要在本页单独保存。"):"保存后即刻生效，屏幕分享会暂停。",false);
+        ResetConfirmation();
+        Feedback(page==4?(privateMode?"无痕模式下不访问记忆。":"点击一条记忆即可查看、修改或删除。"):"保存后即刻生效，屏幕分享会暂停。",false);
     }
 
     void Feedback(string text,bool error) {
@@ -130,8 +121,7 @@ partial class Desktop {
         S<Slider>("PetSize").Value=scaleFactor*100;
         S<Slider>("PetOpacity").Value=pet.Opacity*100;
         S<TextBlock>("ModeSummary").Text=(privateMode?"无痕对话":"保留最近对话")+"\n"+(local?"本地简短回复":"已配置对话模型");
-        S<TextBox>("Notes").Text=summary;
-        S<TextBox>("Notes").IsEnabled=S<Button>("Save").IsEnabled=S<Button>("Erase").IsEnabled=!privateMode;
+        BrowseMemory(true);
         VoiceOptions();
     }
 

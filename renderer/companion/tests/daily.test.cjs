@@ -64,7 +64,7 @@ test('设置只保留变更，保留原配置，不向界面回传密钥或在�
   assert.equal(fs.readFileSync(settings.file, 'utf8'), '{')
 })
 
-test('旧历史、手动摘要、当前输入和保存文件都过滤敏感信息，无痕不读写原记录', t => {
+test('迁移内容、手动记忆和当前输入都过滤敏感信息，无痕不读写数据库', t => {
   const dir = directory(t), cfg = config(api)
   const file = path.join(dir, 'memory.json')
   const sample = '验证码 123456\nme@example.com\n' + api.LLM_API_KEY
@@ -73,18 +73,19 @@ test('旧历史、手动摘要、当前输入和保存文件都过滤敏感信�
   const m = new Memory(dir, 10, cfg)
   assert.doesNotMatch(JSON.stringify(m.data), sensitive)
   m.remember(sample, sample, false)
-  m.save('普通消息\n' + sample)
-  const before = fs.readFileSync(file, 'utf8')
-  assert.doesNotMatch(before, sensitive)
+  assert.throws(() => m.manage('save', { kind: 'profile', text: api.LLM_API_KEY }), /敏感/)
+  m.manage('save', { kind: 'profile', text: '普通消息' })
+  const before = fs.readFileSync(m.file)
+  assert.doesNotMatch(before.toString(), sensitive)
   assert.doesNotMatch(JSON.stringify(messages(m, cfg, sample)), sensitive)
   const privacy = config({ ...api, PRIVATE_MODE: 'true' })
   const hidden = new Memory(dir, 10, privacy)
-  assert.deepEqual(hidden.data, { summary: '', history: [] })
+  assert.deepEqual(hidden.data, { entries: [], history: [] })
   assert.doesNotMatch(JSON.stringify(messages(m, privacy, '你好')), /普通消息/)
   hidden.remember('临时内容', '回答', false)
-  assert.throws(() => hidden.save(''))
+  assert.throws(() => hidden.manage('clear'))
   m.remember('看屏幕', '屏幕上的内容', true)
-  assert.equal(fs.readFileSync(file, 'utf8'), before)
+  assert.deepEqual(fs.readFileSync(m.file), before)
 })
 
 function fixture(t, options = {}) {
@@ -116,7 +117,7 @@ test('打断生成后立即允许下一轮。即使旧请求忽略取消并迟�
   await old
   assert.deepEqual(events.filter(e => e.id === 1).map(e => e.kind), ['question'])
   assert.deepEqual(events.filter(e => e.kind === 'idle').map(e => e.id), [2])
-  assert.deepEqual(memory.data.history, [{ user: '下一条', speech: '新回复' }])
+  assert.deepEqual(memory.data.history, [{ user: '下一条', speech: '新回复', local: false }])
 })
 
 test('打断录音识别后不回退、不提问，打断语音合成后不再发送音频', async t => {

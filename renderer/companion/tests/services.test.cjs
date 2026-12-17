@@ -55,7 +55,7 @@ test('本地兼容接口串联 ASR、视觉、流式 JSON、TTS，仅视觉接�
   assert.match(scene.ocr, /数学/)
   assert.doesNotMatch(scene.ocr, /abc|@/)
   const partials = []
-  const m = { name: () => '小林', data: { summary: '喜欢甜食', history: [] } }
+  const m = { name: () => '小林', recall: () => [{ kind: 'profile', text: '不喝咖啡' }], data: { history: [] } }
   const result = await chat(cfg, m, text, scene, s => partials.push(s))
   assert.deepEqual(partials, ['我在', '我在这里。'])
   assert.deepEqual(result, { speech: '我在这里。', action: '点头', emotion: 'worried', intensity: 1, look_at_screen: false })
@@ -69,7 +69,8 @@ test('本地兼容接口串联 ASR、视觉、流式 JSON、TTS，仅视觉接�
   const context = calls[2].payload.messages
   assert.equal(calls[2].payload.response_format, undefined)
   assert.doesNotMatch(JSON.stringify(context), /data:image|image_url/)
-  assert.match(context[0].content, /喜欢甜食/)
+  assert.match(context[0].content, /小林/)
+  assert.doesNotMatch(JSON.stringify(context), /不喝咖啡/)
   assert.match(context[0].content, /一份讲义/)
   assert.equal(context.at(-1).content, '今天好累')
   assert.equal(calls[3].payload.input, result.speech)
@@ -77,7 +78,7 @@ test('本地兼容接口串联 ASR、视觉、流式 JSON、TTS，仅视觉接�
 })
 test('DeepSeek 按 JSON 请求，历史不再示范本地兜底回复，空白时只重试一次', async t => {
   const cfg = config({ LLM_BASE_URL: 'https://api.deepseek.com/v1', LLM_MODEL: 'deepseek-flash', LLM_API_KEY: 'test' })
-  const memory = { name: () => '', data: { summary: '', history: [
+  const memory = { name: () => '', recall: () => [], data: { history: [
     { user: '早上好', speech: '早安。' },
     { user: '你是谁', speech: offline('你是谁').speech }
   ] } }
@@ -100,7 +101,7 @@ test('DeepSeek 按 JSON 请求，历史不再示范本地兜底回复，空白�
 })
 test('普通文字保留，忽略推理字段，拒绝截断、空响应和损坏的 JSON', async t => {
   const cfg = config({ LLM_BASE_URL: 'http://localhost:8010', LLM_MODEL: 'test', LLM_API_KEY: 'test' })
-  const memory = { name: () => '', data: { summary: '', history: [] } }
+  const memory = { name: () => '', recall: () => [], data: { history: [] } }
   const responses = [
     new Response('data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n\ndata: {"choices":[{"delta":{"content":"我是莫妮卡。"}}]}\n'),
     Response.json({ choices: [{ message: { content: '回答如下\n```json\n{"speech":"你好","emotion":"shy"}\n```' } }] }),

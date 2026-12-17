@@ -17,7 +17,7 @@ partial class Desktop {
     IntPtr hwnd;
     int pttKey, turnId;
     bool keysInitialized;
-    bool erase, ignoreAudio, keyHeld;
+    bool ignoreAudio, keyHeld;
     SoundPlayer player;
     Microphone mic;
     DateTime started;

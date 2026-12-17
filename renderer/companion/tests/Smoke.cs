@@ -89,6 +89,43 @@ partial class Desktop {
         }
         motion.Start();
     }
+    void ClickSetting(string id) {
+        S<Button>(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    async Task CheckMemory() {
+        S<ListBox>("Categories").SelectedIndex=4;
+        C<TextBox>("Input").Text="以后叫我小林吧，我不喝咖啡";
+        Submit();
+        await Until(()=>!busy && entries.Length==2 && filtered.Count==2,"automatically captured profile");
+        {
+            int count=entries.Length;
+            ClickSetting("NewMemory");
+            S<ComboBox>("EntryKind").SelectedValue="event";
+            S<TextBox>("EntryText").Text="周五有一场重要的面试";
+            ClickSetting("Save");
+            await Until(()=>entries.Length==count+1 && editingId==0,"add memory");
+        }
+        await Task.Delay(120);
+        Shot(settings,"memory");
+        S<ComboBox>("MemoryFilter").SelectedIndex=2;
+        if(filtered.Count!=1) throw new Exception("event filter");
+        S<ComboBox>("MemoryFilter").SelectedIndex=0;
+        S<TextBox>("SearchMemory").Text="咖啡";
+        if(filtered.Count!=1) throw new Exception("search profile");
+        S<ListBox>("MemoryList").SelectedIndex=0;
+        if(S<TextBox>("EntryText").Text!="我不喝咖啡") throw new Exception("edit profile");
+        Shot(settings,"edit-memory");
+        S<TextBox>("EntryText").Text="我喜欢红茶";
+        ClickSetting("Save");
+        await Until(()=>editingId==0,"save profile");
+        S<TextBox>("SearchMemory").Text="红茶";
+        if(filtered.Count!=1) throw new Exception("saved profile");
+        S<ListBox>("MemoryList").SelectedIndex=0;
+        ClickSetting("RemoveMemory");
+        if(confirmAction!="remove") throw new Exception("confirm deletion");
+        ClickSetting("RemoveMemory");
+        await Until(()=>entries.Length==2,"remove profile");
+    }
     async Task CheckSettings() {
         Edit(true);
         await Task.Delay(200);
@@ -97,6 +134,7 @@ partial class Desktop {
             S<ListBox>("Categories").SelectedIndex=i;
             Shot(settings,i==0?"settings":"settings-"+i);
         }
+        await CheckMemory();
         S<ListBox>("Categories").SelectedIndex=1;
         S<Button>("TestConnection").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(()=>S<Button>("TestConnection").IsEnabled && S<TextBlock>("Feedback").Text.Contains("LLM"),"unconfigured connection test");
@@ -112,7 +150,8 @@ partial class Desktop {
         S<CheckBox>("Follow").IsChecked=false;
         ApplySettings();
         await Until(()=>!saving && privateMode,"private mode");
-        if(summary.Length!=0 || S<TextBox>("Notes").IsEnabled) throw new Exception("private memory");
+        if(entries.Length!=0 || filtered.Count!=0 || S<StackPanel>("MemoryBrowser").Visibility!=Visibility.Collapsed)
+            throw new Exception("private memory");
         double oldLeft=pet.Left;
         muted=true;
         if(!StoreView()) throw new Exception("view save");
@@ -127,7 +166,13 @@ partial class Desktop {
         S<CheckBox>("Follow").IsChecked=true;
         ApplySettings();
         await Until(()=>!saving && !privateMode,"normal mode");
-        if(!summary.Contains("今天好累")) throw new Exception("normal memory");
+        if(entries.Length!=2 || !Json.Serialize(entries).Contains("面试")) throw new Exception("normal memory");
+        S<ListBox>("Categories").SelectedIndex=4;
+        ClickSetting("ClearHistory"); ClickSetting("ClearHistory");
+        await Until(()=>S<TextBlock>("Feedback").Text.Contains("已清空最近对话"),"clear history");
+        if(entries.Length!=2) throw new Exception("long term entries lost");
+        ClickSetting("Erase"); ClickSetting("Erase");
+        await Until(()=>entries.Length==0,"clear database");
         Edit(false);
         busy=true;
         Receive("question","临时测试");
@@ -164,7 +209,7 @@ partial class Desktop {
             }
             C<TextBox>("Input").Text = "今天好累";
             Submit();
-            await Until(() => !busy && summary.Contains("今天好累"), "conversation");
+            await Until(() => !busy && pending==null, "conversation");
             if (emotion != "worried") throw new Exception("emotion");
             Shot(chat, "chat");
             await Until(() => testWav != null, "TTS");
@@ -174,10 +219,6 @@ partial class Desktop {
             using (var buffer = new MemoryStream(testWav))
             using (var audio = new System.Media.SoundPlayer(buffer)) audio.Load();
             await CheckSettings();
-            Send("save", "称呼：小林");
-            await Until(() => summary == "称呼：小林", "save");
-            Send("clear");
-            await Until(() => summary == "", "clear");
             Send("watch","once");
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured vision");
             Banner("");
@@ -185,7 +226,7 @@ partial class Desktop {
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
                 (HasModel ? "PASS: Live2D, gaze, turn, hair, blink, " : "PASS: no model, ") +
-                "settings, private mode, restore, interrupt, seven poses, speech envelope, desktop, tray, chat, memory, privacy deny, TTS " + testWav.Length +
+                "settings, private mode, restore, interrupt, seven poses, speech envelope, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();
         } catch (Exception e) { Fail(e); }

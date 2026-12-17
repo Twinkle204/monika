@@ -69,7 +69,7 @@
     <DockPanel>
      <StackPanel DockPanel.Dock="Top" Margin="12,0,0,28">
       <TextBlock FontSize="20" FontWeight="Bold"><Run Foreground="#B18339">✦ </Run>莫妮卡</TextBlock>
-      <TextBlock Text="桌面陪伴  /  v0.2" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
+      <TextBlock Text="桌面陪伴  /  v0.3" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
      </StackPanel>
      <TextBlock Name="ModeSummary" DockPanel.Dock="Bottom" Margin="11,0,0,0" Style="{StaticResource Info}"/>
      <ListBox Name="Categories" BorderThickness="0" Background="Transparent" SelectedIndex="0"
@@ -130,12 +130,13 @@
        <Border Style="{StaticResource Card}">
         <StackPanel>
          <UniformGrid Columns="2">
-          <StackPanel Margin="0,0,8,0"><Label Content="你的称呼（可选）"/><TextBox Name="USER_NAME" MaxLength="20"/></StackPanel>
+          <StackPanel Margin="0,0,8,0"><Label Content="备用称呼（记忆中无称呼时使用）"/><TextBox Name="USER_NAME" MaxLength="20"/></StackPanel>
           <StackPanel Margin="8,0,0,0"><Label Content="请求超时（3–300 秒）"/><TextBox Name="API_TIMEOUT_SECONDS"/></StackPanel>
          </UniformGrid>
          <TextBlock Style="{StaticResource Info}" Text="新密钥使用当前 Windows 账户加密保存。原 .env 保持不动。更换地址时请重新填写或清除密钥。"/>
         </StackPanel>
        </Border>
+       <TextBlock Name="Config" Style="{StaticResource Info}" Margin="8,0,8,0"/>
       </StackPanel>
       <StackPanel Visibility="Collapsed">
        <Border Style="{StaticResource Card}">
@@ -191,16 +192,81 @@
       <StackPanel Visibility="Collapsed">
        <Border Style="{StaticResource Card}">
         <StackPanel>
-         <TextBlock Text="长期记忆" FontWeight="SemiBold"/>
-         <TextBlock Style="{StaticResource Info}" Margin="0,8,0,14" Text="可将称呼单独写成一行，例如「称呼：小林」。只修改摘要会保留最近对话。敏感字段会自动过滤，请勿输入真实密钥。"/>
-         <TextBox Name="Notes" Height="210" MaxLength="6000" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
-         <DockPanel Margin="0,6,0,0">
-          <Button Name="Erase" Content="清空全部记忆" Background="#FCEEE7" Foreground="#9B4E39" DockPanel.Dock="Left"/>
-          <Button Name="Save" Content="保存摘要" HorizontalAlignment="Right"/>
-         </DockPanel>
+         <TextBlock Name="MemoryIntro" Style="{StaticResource Info}" Margin="0,0,0,12"/>
+         <StackPanel Name="MemoryBrowser">
+          <Grid>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="135"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <ComboBox Name="MemoryFilter" SelectedIndex="0" AutomationProperties.Name="筛选记忆" Margin="0,0,10,0">
+            <ComboBoxItem Content="全部记忆"/><ComboBoxItem Content="用户档案"/><ComboBoxItem Content="重要事件"/>
+           </ComboBox>
+           <TextBox Name="SearchMemory" Grid.Column="1" AutomationProperties.Name="搜索内容或日期" Padding="9,5" Margin="0,0,10,0" Height="34" MaxLength="120" IsUndoEnabled="False"/>
+           <TextBlock Name="SearchHint" Grid.Column="1" Text="搜索内容或日期" Foreground="#738682" Margin="10,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+           <Button Name="NewMemory" Grid.Column="2" Content="＋ 新增" Background="#245763" Foreground="White" Padding="13,6"/>
+          </Grid>
+          <Grid Height="220" Margin="0,10,0,0">
+           <ListBox Name="MemoryList" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+              HorizontalContentAlignment="Stretch" AutomationProperties.Name="记忆列表">
+            <ListBox.ItemContainerStyle>
+             <Style TargetType="ListBoxItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+              <Setter Property="Cursor" Value="Hand"/>
+              <Setter Property="Padding" Value="0"/>
+             </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+             <DataTemplate>
+              <Border BorderBrush="#EDF0EC" BorderThickness="0,0,0,1" Padding="3,9">
+               <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition/><ColumnDefinition Width="126"/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
+                <Border CornerRadius="5" Background="{Binding Tint}" Padding="8,4" HorizontalAlignment="Left">
+                 <TextBlock Text="{Binding Kind}" FontSize="12" Foreground="#305B5E"/>
+                </Border>
+                <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Text="{Binding Stamp}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#617A77" FontSize="12"/>
+                <TextBlock Grid.Column="3" Text="›" FontSize="18" Foreground="#9B7B47" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+               </Grid>
+              </Border>
+             </DataTemplate>
+            </ListBox.ItemTemplate>
+           </ListBox>
+           <TextBlock Name="MemoryEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" Style="{StaticResource Info}" IsHitTestVisible="False"/>
+          </Grid>
+          <DockPanel Margin="0,12,0,0">
+           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+            <Button Name="ClearHistory" Content="清空最近对话" Padding="12,7" FontSize="12" Margin="0,0,9,0"/>
+            <Button Name="Erase" Content="清空全部记忆" Padding="12,7" FontSize="12" Background="#FCEEE7" Foreground="#9B4E39"/>
+           </StackPanel>
+           <TextBlock Name="MemoryCount" VerticalAlignment="Center" Style="{StaticResource Info}"/>
+          </DockPanel>
+         </StackPanel>
+         <StackPanel Name="MemoryEditor" Visibility="Collapsed">
+          <TextBlock Name="EntryTitle" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+          <UniformGrid Columns="2">
+           <StackPanel Margin="0,0,8,0">
+            <Label Content="分类" Target="{Binding ElementName=EntryKind}"/>
+            <ComboBox Name="EntryKind" SelectedValuePath="Tag">
+             <ComboBoxItem Content="称呼" Tag="name"/><ComboBoxItem Content="档案 · 偏好与习惯" Tag="profile"/><ComboBoxItem Content="事件" Tag="event"/>
+            </ComboBox>
+           </StackPanel>
+           <StackPanel Margin="8,0,0,0">
+            <Label Content="记录日期" Target="{Binding ElementName=EntryDay}"/>
+            <TextBox Name="EntryDay" Height="34" MaxLength="10"/>
+           </StackPanel>
+          </UniformGrid>
+          <Label Content="记忆内容" Target="{Binding ElementName=EntryText}"/>
+          <TextBox Name="EntryText" Height="100" MaxLength="6000" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" IsUndoEnabled="False"/>
+          <TextBlock Name="EntryHint" Style="{StaticResource Info}"/>
+          <DockPanel Margin="0,15,0,0">
+           <Button Name="RemoveMemory" DockPanel.Dock="Left" Content="删除此条" Background="#FCEEE7" Foreground="#9B4E39"/>
+           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Name="CancelMemory" Content="返回" Margin="0,0,10,0"/>
+            <Button Name="Save" Content="保存记忆" Background="#245763" Foreground="White"/>
+           </StackPanel>
+          </DockPanel>
+         </StackPanel>
         </StackPanel>
        </Border>
-       <TextBlock Name="Config" Style="{StaticResource Info}" Margin="8,0,8,0"/>
+       <TextBlock Name="LegacyInfo" Style="{StaticResource Info}" Margin="8,0,8,4" Text="已保留旧版 memory.json 备份，本页操作仅修改 SQLite。"/>
       </StackPanel>
      </Grid>
     </ScrollViewer>

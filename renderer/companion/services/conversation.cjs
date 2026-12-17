@@ -52,15 +52,17 @@ class Conversation {
       } catch (e) {
         if (signal.aborted) return
         warn('对话', e)
-        reply = offline(text, memory.name(cfg.name), context, memory.data.summary)
+        reply = offline(text, cfg.private ? '' : memory.name(cfg.name), context, cfg.private ? null : memory)
       }
       if (signal.aborted) return
       reply.speech = redact(reply.speech, cfg)
-      try { memory.remember(text, reply.speech, !!context || screenQuestion || reply.look_at_screen) }
+      try {
+        const changed = memory.remember(text, reply.speech, reply.localOnly || !!context || screenQuestion || reply.look_at_screen)
+        if (changed) emit('memory', memory.data.entries)
+      }
       catch (error) { warn('记忆', error) }
       emit('reply', reply)
-      emit('memory', memory.data.summary)
-      this.speak(cfg, reply, id)
+      if (!reply.localOnly || cfg.tts.provider === 'system') this.speak(cfg, reply, id)
     } catch (e) { warn(action === 'send' ? '对话' : '语音识别', e) }
     finally {
       if (this.active === job) {

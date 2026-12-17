@@ -1,69 +1,194 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
 const { Notice } = require('./api.cjs')
 const { redact } = require('./privacy.cjs')
+const { extract, recall, preference, question, preferenceKey, singlePreference, followUp, taxi } = require('./recall.cjs')
 
-function filtered(summary, history, cfg, turns) {
-  return { summary: redact(summary, cfg), history: history.slice(-turns).map(({ user, speech }) =>
-    ({ user: redact(user, cfg), speech: redact(speech, cfg) })) }
+const today = () => new Date().toLocaleDateString('sv-SE')
+const kinds = ['name', 'profile', 'event']
+const protectedFile = '记忆无法读取，已保护原文件。请检查 data/memory.sqlite 和旧版 memory.json。'
+
+function insert(db, kind, text, day, source) {
+  if (kind === 'name') db.exec("DELETE FROM entries WHERE kind='name'")
+  const key = kind === 'profile' ? preferenceKey(text) : null
+  const mode = key && source !== '手动' ? 'REPLACE' : 'IGNORE'
+  db.prepare('INSERT OR ' + mode + ' INTO entries(kind,text,day,source,subject) VALUES(?,?,?,?,?)').run(kind, text, day, source, key)
 }
 
-function summary(old, input, screen, date) {
-  const lines = old.split('\n').filter(Boolean)
-  const name = input.match(/(?:^|[，,。！\s])(?:以后)?(?:请)?(?:叫我|我叫|称呼我|我的名字是)\s*([\p{L}\d_-]{1,20}?)(?:吧|就好)?(?=[，。！,.\s]|$)/u)
-  if (!screen && name && !/什么|啥|怎么|[吗呢么]$/.test(name[1]) && !/[?？]/.test(input))
-    lines.unshift('称呼：' + name[1])
-  const note = input.replace(/\s+/g, ' ').slice(0, 180)
-  if (!screen && !/[?？]|密码|口令|密钥|验证码|api[_ -]?key/i.test(note) &&
-      /记住|记得|喜欢|讨厌|偏好|不吃|过敏|约好|约定|提醒|明天|下周|考试|面试|生日|重要|计划|正在|最近在|习惯/.test(note)) {
-    lines.push(date + ' 你说过：' + note)
+function upgrade(db, cfg) {
+  db.exec('ALTER TABLE entries ADD COLUMN subject TEXT; CREATE UNIQUE INDEX subjects ON entries(subject)')
+  // An old standalone “我不喜欢了” is only recoverable from its adjacent user turn.
+  const turns = db.prepare('SELECT user FROM turns ORDER BY id').all()
+  // Latest date wins. Within a day the row id gives the original insertion order.
+  const index = db.prepare('UPDATE OR REPLACE entries SET subject=?,text=? WHERE id=?')
+  for (const row of db.prepare("SELECT id,text,source FROM entries WHERE kind='profile' ORDER BY day,id").all()) {
+    let text = row.text
+    if (row.source === '对话' && followUp.test(text)) {
+      const i = turns.findLastIndex(t => t.user.replace(/[。！!]+$/, '') === text)
+      const target = i > 0 && singlePreference(extract(redact(turns[i-1].user, cfg)))
+      if (target) text = '我不喜欢' + target + '了'
+    }
+    const key = preferenceKey(text)
+    if (key) index.run(key, text, row.id)
   }
-  const alias = lines.find(x => x.startsWith('称呼：'))
-  const facts = [...new Set(lines.filter(x => !/^(称呼|上次话题)：/.test(x)))]
-  const last = lines.find(x => x.startsWith('上次话题：'))
-  const topic = screen ? '讨论了屏幕内容' : /密码|口令|密钥|验证码|api[_ -]?key/i.test(note) ? '私密话题' : note
-  if (last && /上次|我叫什|记得我|我喜欢什么/.test(note))
-    return [alias, ...facts, last].filter(Boolean).join('\n')
-  return [alias, ...facts.join('\n').slice(-5500).split('\n'), '上次话题：' + date + ' ' + topic].filter(Boolean).join('\n')
+  db.exec('PRAGMA user_version=2')
+}
+
+function repairAlias(db, cfg) {
+  const name = db.prepare("SELECT text FROM entries WHERE kind='name' AND source!='手动'").get()?.text
+  if (!name || !taxi.test(name) || !/^了/.test(name)) return
+  db.exec("DELETE FROM entries WHERE kind='name'")
+  db.prepare('UPDATE turns SET local=1 WHERE instr(speech,?)').run(name)
+  // Only a prior explicit introduction in the retained user turns can restore a lost alias.
+  const turns = db.prepare('SELECT user FROM turns ORDER BY id DESC').all()
+  const mistake = turns.findIndex(t => t.user.includes('我叫' + name))
+  if (mistake < 0) return
+  for (const { user } of turns.slice(mistake + 1)) {
+    const previous = extract(redact(user, cfg)).findLast(e => e.kind === 'name')
+    if (previous) return insert(db, 'name', previous.text, today(), '对话')
+  }
+}
+
+function initialize(db, legacy, cfg, turns) {
+  db.exec(`
+    CREATE TABLE entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, text TEXT NOT NULL,
+      day TEXT NOT NULL, source TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX one_name ON entries(kind) WHERE kind='name';
+    CREATE UNIQUE INDEX profiles ON entries(text) WHERE kind='profile';
+    CREATE UNIQUE INDEX events ON entries(text,day) WHERE kind='event';
+    CREATE TABLE turns (id INTEGER PRIMARY KEY, user TEXT NOT NULL, speech TEXT NOT NULL, local INTEGER NOT NULL);
+  `)
+  upgrade(db, cfg)
+  if (!fs.existsSync(legacy)) return
+  const { summary, history } = JSON.parse(fs.readFileSync(legacy, 'utf8'))
+  if (typeof summary !== 'string' || !Array.isArray(history) ||
+      !history.every(h => typeof h?.user === 'string' && typeof h.speech === 'string')) throw Error()
+  for (const { user, speech } of history.slice(-turns))
+    db.prepare('INSERT INTO turns(user,speech,local) VALUES(?,?,1)').run(redact(user, cfg), redact(speech, cfg))
+  for (const raw of summary.split(/\r?\n/)) {
+    const line = redact(raw.trim(), cfg)
+    if (!line || line.includes('［隐私］') || line.startsWith('上次话题：')) continue
+    const name = /^称呼：(.+)/.exec(line)
+    const fact = /^(\d{4}-\d\d-\d\d) 你说过：(.+)/.exec(line)
+    const text = (name?.[1] || fact?.[2] || line).trim()
+    if (!text) continue
+    const day = fact?.[1] || today()
+    const split = fact && extract(text)
+    if (split?.length) {
+      // Older summaries could repeat an obsolete alias alongside a preference.
+      for (const item of split) if (item.kind !== 'name') insert(db, item.kind, item.text, day, '旧版')
+    } else insert(db, name ? 'name' : fact && !preference.test(text) ? 'event' : 'profile', text, day, '旧版')
+  }
 }
 
 class Memory {
   constructor(dir, turns, cfg = {}) {
     this.cfg = cfg
-    this.file = path.join(dir, 'memory.json')
+    this.file = path.join(dir, 'memory.sqlite')
     this.turns = turns
-    this.data = { summary: '', history: [] }
-    this.readonly = false
-    if (cfg.private || !fs.existsSync(this.file)) return
+    this.data = { history: [], entries: [] }
+    if (cfg.private) return
     try {
-      const { summary, history } = JSON.parse(fs.readFileSync(this.file, 'utf8'))
-      if (typeof summary !== 'string' || !Array.isArray(history) ||
-          !history.every(h => typeof h?.user === 'string' && typeof h.speech === 'string')) throw Error()
-      this.data = filtered(summary, history, cfg, turns)
+      fs.mkdirSync(dir, { recursive: true })
+      const legacy = path.join(dir, 'memory.json')
+      this.legacy = fs.existsSync(legacy)
+      this.write(db => {
+        const { user_version: version } = db.prepare('PRAGMA user_version').get()
+        if (version === 2) return
+        if (!version && !db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) initialize(db, legacy, cfg, turns)
+        else if (version === 1) upgrade(db, cfg)
+        else throw Error()
+        repairAlias(db, cfg)
+      })
     } catch { this.readonly = true }
   }
-  save(summary, history = this.data.history) {
+
+  // Publish the new in-memory view only when the complete transaction has committed.
+  write(change, reloadEntries = true) {
     if (this.cfg.private) throw new Notice('无痕模式下不访问记忆')
-    if (this.readonly) throw new Notice('记忆文件无法读取，已保护原文件，请检查 data/memory.json')
-    if (typeof summary !== 'string' || summary.length > 6000) throw new Notice('记忆摘要最多 6000 字')
-    const next = filtered(summary, history, this.cfg, this.turns)
+    if (this.readonly) throw new Notice(protectedFile)
+    let db
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      fs.writeFileSync(this.file + '.tmp', JSON.stringify(next, null, 2), { mode: 0o600 })
-      fs.renameSync(this.file + '.tmp', this.file)
-      this.data = next
-    } catch { throw new Notice('无法写入本地记忆，请检查目录权限和剩余空间') }
+      db = new DatabaseSync(this.file)
+      db.exec('PRAGMA secure_delete=ON; BEGIN IMMEDIATE')
+      change(db)
+      db.prepare('DELETE FROM turns WHERE id NOT IN (SELECT id FROM turns ORDER BY id DESC LIMIT ?)').run(this.turns)
+      const history = db.prepare('SELECT user,speech,local FROM turns ORDER BY id').all()
+        .map(h => ({ user: redact(h.user, this.cfg), speech: redact(h.speech, this.cfg), local: !!h.local }))
+      const entries = !reloadEntries ? this.data.entries : db.prepare("SELECT id,kind,text,day,source FROM entries ORDER BY kind='name' DESC, day DESC, id DESC").all()
+        .filter(e => !e.text.includes('［隐私］') && e.text === redact(e.text, this.cfg))
+      db.exec('COMMIT')
+      this.data = { history, entries }
+    } catch (e) {
+      if (e instanceof Notice) throw e
+      throw new Notice('无法更新本地记忆，请检查数据库、目录权限和剩余空间')
+    } finally { db?.close() }
   }
+
+  resolve(text) {
+    return this.lastPreference && followUp.test(text.trim()) ? '我不喜欢' + this.lastPreference + '了' : text
+  }
+
   remember(user, speech, screen) {
-    if (this.cfg.private || screen) return
+    if (this.cfg.private || screen) { this.lastPreference = null; return }
     user = redact(user, this.cfg)
-    const date = new Date().toLocaleDateString('sv-SE')
-    this.save(summary(this.data.summary, user, screen, date),
-      [...this.data.history, { user, speech }].slice(-this.turns))
+    const facts = extract(this.resolve(user))
+    this.lastPreference = null
+    // Avoid passing the same memory to a later, unrelated request through the assistant's reply.
+    const local = facts.length > 0 || this.recall(user).length > 0
+    this.write(db => {
+      db.prepare('INSERT INTO turns(user,speech,local) VALUES(?,?,?)').run(user, redact(speech, this.cfg), Number(local))
+      for (const { kind, text } of facts) insert(db, kind, text, today(), '对话')
+    }, facts.length > 0)
+    this.lastPreference = singlePreference(facts)
+    return facts.length > 0
   }
+
+  manage(action, value = {}) {
+    this.write(db => {
+      if (action === 'clear') return db.exec('DELETE FROM turns; DELETE FROM entries')
+      if (action === 'clearHistory') return db.exec('DELETE FROM turns')
+      const { id, kind } = value
+      const old = this.data.entries.find(e => e.id === id)
+      if (id && !old) throw new Notice('记忆已更新，请重新选择')
+      if (action === 'remove' && !old) throw new Notice('请先选择要删除的记忆')
+      if (action !== 'remove' && action !== 'save') throw new Notice('无法识别的记忆操作')
+      const text = typeof value.text === 'string' ? value.text.trim() : ''
+      const day = value.day || today()
+      if (old) {
+        if (action === 'save' && old.text === text && old.kind === kind && old.day === day) return
+        // A forgotten statement must not return through recent dialogue.
+        if (action === 'remove' || old.text !== text)
+          db.prepare('DELETE FROM turns WHERE instr(user,?) OR instr(speech,?)').run(old.text, old.text)
+        db.prepare('DELETE FROM entries WHERE id=?').run(id)
+        if (action === 'remove') return
+      }
+      if (!kinds.includes(kind) || !text || text.length > (kind === 'name' ? 20 : 6000) || /[\r\n\0]/.test(text))
+        throw new Notice('请填写一条记忆，称呼限 20 字，其他内容限 6000 字')
+      if (redact(text, this.cfg) !== text || text.includes('［隐私］')) throw new Notice('请先移除敏感信息')
+      if (!/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day)
+        throw new Notice('记录日期请用 YYYY-MM-DD，例如 2026-12-17')
+      if (kind === 'name' && db.prepare("SELECT id FROM entries WHERE kind='name'").get())
+        throw new Notice('已有称呼，请选中原称呼后修改')
+      insert(db, kind, text, day, '手动')
+      if (!db.prepare('SELECT changes() AS n').get().n) throw new Notice('已有相同记忆')
+      db.prepare('UPDATE turns SET local=1 WHERE instr(user,?) OR instr(speech,?)').run(text, text)
+    })
+    this.lastPreference = null
+  }
+
   name(fallback) {
-    return this.data.summary.match(/^称呼：(.+)$/m)?.[1]?.trim() || fallback
+    return this.cfg.private ? '' : this.data.entries.find(e => e.kind === 'name')?.text || fallback
   }
+  recall(text) {
+    const resolved = this.resolve(text)
+    if (resolved !== text) return this.data.entries.filter(e => e.kind === 'profile' && preferenceKey(e.text) === preferenceKey(resolved))
+    return recall(this.data.entries, text)
+  }
+  lastTopic() { return this.data.history.findLast(h => !question.test(h.user) && !h.user.includes('［隐私］'))?.user }
 }
-module.exports = { Memory }
+module.exports = { Memory, protectedFile }

@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process')
 const { config, root } = require('./services/config.cjs')
 const { Settings } = require('./services/settings.cjs')
 const { Notice, report } = require('./services/api.cjs')
-const { Memory } = require('./services/memory.cjs')
+const { Memory, protectedFile } = require('./services/memory.cjs')
 const { Conversation } = require('./services/conversation.cjs')
 const { testConnection } = require('./services/dialogue.cjs')
 const { Watcher } = require('./services/screen.cjs')
@@ -43,9 +43,8 @@ function configure(initial) {
   cfg = config(settings.env)
   if (cfg.private) cfg.name = ''
   memory = new Memory(dir, cfg.turns, cfg)
-  if (initial && smoke) memory.save('', [])
   if (settings.error) cfg.notices.unshift(settings.error)
-  if (memory.readonly) cfg.notices.unshift('记忆文件异常，已保护原文件，请检查 data/memory.json')
+  if (memory.readonly) cfg.notices.unshift(protectedFile)
   watcher = new Watcher(cfg, error => {
     send('watch', {
       enabled: watcher.enabled, once: watcher.once, prepared: !!watcher.current(),
@@ -54,6 +53,7 @@ function configure(initial) {
   })
   send(initial ? 'init' : 'configured', {
     ...memory.data, name: memory.name(cfg.name), notices: cfg.notices, local: !!cfg.llm.issue,
+    memoryError: memory.readonly ? protectedFile : '', legacy: !!memory.legacy,
     fields: settings.form(), private: cfg.private, interval: cfg.interval / 1000,
     ptt: cfg.ptt, stop: cfg.stop, ttsOff: cfg.tts.provider === 'off',
     micIssue: cfg.stt.provider === 'off' ? '语音输入已关闭' :
@@ -98,11 +98,13 @@ async function dispatch(message) {
       configure(false)
       return
     case 'clear':
+    case 'clearHistory':
+    case 'remove':
     case 'save':
       if (conversation.active) throw new Notice('当前对话结束后再修改记忆')
-      if (action === 'clear') { memory.save('', []); conversation.stop() }
-      else memory.save(value)
-      send(action, memory.data.summary)
+      memory.manage(action, value)
+      conversation.stop()
+      send('managed', { action, ...memory.data, name: memory.name(cfg.name), resetChat: action !== 'save' || !!value.id })
       return
     case 'send':
     case 'recording':
