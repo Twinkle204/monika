@@ -22,7 +22,7 @@ function asksScreen(text) {
   return /(?:(?:看|读|分析|描述|检查|解释|当前|此时|现在).{0,10}(?:屏幕|画面|截[图屏]|桌面|网页|文档|页面|窗口|报错|网站)|(?:屏幕|画面|截[图屏]|桌面上).{0,20}(?:什么|怎么|哪|吗|？|\?)|看[得不]?见我|我在看什么|我在干什么|我在做什么|你看到[了的]?什么|(?:这个|眼前|打开的).{0,8}(?:网页|文档|页面|窗口|报错|网站)|what.*(?:screen|see))/i.test(text)
 }
 
-function messages(memory, cfg, text, scene) {
+function messages(memory, cfg, text, scene, greeting = '') {
   const context = {
     此刻: new Date().toLocaleString('zh-CN', { timeZoneName: 'short' }),
     称呼: cfg.private ? '你' : redact(memory.name(cfg.name) || '你', cfg),
@@ -35,7 +35,9 @@ function messages(memory, cfg, text, scene) {
     ...(cfg.private ? [] : memory.data.history).filter(turn => !turn.local && turn.speech !== unavailable && !asksScreen(turn.user)).flatMap(turn => [
       { role: 'user', content: redact(turn.user, cfg) },
       { role: 'assistant', content: JSON.stringify({ speech: redact(turn.speech, cfg) }) }
-    ]), { role: 'user', content: redact(text, cfg) }]
+    ]),
+    ...(!cfg.private && greeting ? [{ role: 'assistant', content: JSON.stringify({ speech: redact(greeting, cfg) }) }] : []),
+    { role: 'user', content: redact(text, cfg) }]
 }
 
 function reply(speech, emotion = 'neutral', intensity = 0.55, action = '', look_at_screen = false) {
@@ -111,10 +113,10 @@ async function stream(res, update = () => {}) {
   return raw
 }
 
-async function chat(cfg, memory, text, scene, update, signal) {
+async function chat(cfg, memory, text, scene, update, signal, greeting = '') {
   if (!scene && asksScreen(text)) return reply(unseen, 'thinking')
   if (cfg.llm.issue) return offline(text, cfg.private ? '' : memory.name(cfg.name), scene, cfg.private ? null : memory)
-  const body = { messages: messages(memory, cfg, text, scene), stream: true }
+  const body = { messages: messages(memory, cfg, text, scene, greeting), stream: true }
   const deepseek = new URL(cfg.llm.base).hostname === 'api.deepseek.com'
   if (deepseek) body.response_format = { type: 'json_object' }
   const generate = data => request(cfg.llm, '/chat/completions', data, cfg.timeout,
@@ -141,7 +143,7 @@ async function testConnection(cfg, signal) {
   if (cfg.llm.issue) throw new Notice(cfg.llm.issue)
   const output = await request(cfg.llm, '/chat/completions', {
     messages: [{ role: 'user', content: '只回复 OK' }], stream: true
-  }, Math.min(15, cfg.timeout), res => stream(res), signal)
+  }, cfg.timeout, res => stream(res), signal)
   if (!output?.trim()) throw new Notice('已连接，但服务没有返回正文')
 }
 module.exports = { chat, asksScreen, offline, unseen, stream, messages, testConnection }

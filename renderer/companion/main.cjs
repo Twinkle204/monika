@@ -9,6 +9,7 @@ const { Settings } = require('./services/settings.cjs')
 const { Notice, report } = require('./services/api.cjs')
 const { Memory, protectedFile } = require('./services/memory.cjs')
 const { Conversation } = require('./services/conversation.cjs')
+const { Initiative } = require('./services/initiative.cjs')
 const { testConnection } = require('./services/dialogue.cjs')
 const { Watcher } = require('./services/screen.cjs')
 const { loadModel } = require('./services/model.cjs')
@@ -32,7 +33,7 @@ function warn(area, error, id) {
   send('notice', report(area, error), id)
 }
 const conversation = new Conversation(send, warn)
-let cfg, memory, watcher, probe
+let cfg, memory, watcher, probe, company
 function cancelTest() {
   if (!probe) return
   probe.abort()
@@ -40,9 +41,11 @@ function cancelTest() {
   send('tested', '已取消连接测试')
 }
 function configure(initial) {
+  company?.reset()
   cfg = config(settings.env)
   if (cfg.private) cfg.name = ''
   memory = new Memory(dir, cfg.turns, cfg)
+  company = new Initiative(dir, cfg, memory, send)
   if (settings.error) cfg.notices.unshift(settings.error)
   if (memory.readonly) cfg.notices.unshift(protectedFile)
   watcher = new Watcher(cfg, error => {
@@ -60,17 +63,30 @@ function configure(initial) {
       cfg.stt.provider === 'local' && !cfg.stt.dir ? '本地识别需要 WHISPER_MODEL_DIR' :
       cfg.stt.provider === 'api' && !cfg.stt.dir ? cfg.stt.issue : ''
   })
+  company.publish()
 }
 
 async function dispatch(message) {
   const { action, value } = message
   switch (action) {
+    case 'pulse':
+      if (smoke) company.due = 0
+      return company.tick(value === true && !conversation.active && !conversation.speaking && !watcher.enabled && !probe,
+        conversation.muted, message.id)
+    case 'pauseCompany': return company.pause(value === true)
+    case 'holdCompany':
+      company.reset(false)
+      return company.publish()
     case 'stop':
+      company.reset()
+      company.publish()
       cancelTest()
       conversation.stop()
       watcher.set(false)
       return
-    case 'silence': return conversation.silence()
+    case 'silence':
+      company.reset(false)
+      return conversation.silence()
     case 'cancelTest': return cancelTest()
     case 'testConnection': {
       if (probe) return
@@ -85,9 +101,11 @@ async function dispatch(message) {
     }
     case 'mute':
       conversation.muted = !!value
-      if (value) conversation.silence()
+      if (value) { conversation.silence(); company.reset(false) }
       return
-    case 'watch': return watcher.set(value === true || value === 'once', value === 'once')
+    case 'watch':
+      company.reset()
+      return watcher.set(value === true || value === 'once', value === 'once')
     case 'configure':
       if (conversation.active) return send('settingsError','请先打断或等待回复结束再应用设置')
       cancelTest()
@@ -103,12 +121,16 @@ async function dispatch(message) {
     case 'save':
       if (conversation.active) throw new Notice('当前对话结束后再修改记忆')
       memory.manage(action, value)
+      company.reset()
       conversation.stop()
       send('managed', { action, ...memory.data, name: memory.name(cfg.name), resetChat: action !== 'save' || !!value.id })
       return
     case 'send':
-    case 'recording':
-      return conversation.run(message, cfg, memory, watcher)
+    case 'recording': {
+      const greeting = company.take()
+      company.publish()
+      return conversation.run(message, cfg, memory, watcher, greeting)
+    }
   }
 }
 
@@ -120,6 +142,7 @@ input.on('line', line => {
   catch { warn('操作', new Notice('无法读取界面消息')) }
 })
 desktop.on('close', code => {
+  company?.reset()
   probe?.abort()
   conversation.stop()
   watcher.set(false)

@@ -69,7 +69,7 @@
     <DockPanel>
      <StackPanel DockPanel.Dock="Top" Margin="12,0,0,28">
       <TextBlock FontSize="20" FontWeight="Bold"><Run Foreground="#B18339">✦ </Run>莫妮卡</TextBlock>
-      <TextBlock Text="桌面陪伴  /  v0.3" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
+      <TextBlock Text="桌面陪伴  /  v0.4" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
      </StackPanel>
      <TextBlock Name="ModeSummary" DockPanel.Dock="Bottom" Margin="11,0,0,0" Style="{StaticResource Info}"/>
      <ListBox Name="Categories" BorderThickness="0" Background="Transparent" SelectedIndex="0"
@@ -79,6 +79,7 @@
       <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE767;</Run>　语音</TextBlock></ListBoxItem>
       <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE72E;</Run>　隐私与屏幕</TextBlock></ListBoxItem>
       <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE8F1;</Run>　记忆管理</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE899;</Run>　自主陪伴</TextBlock></ListBoxItem>
      </ListBox>
     </DockPanel>
    </Border>
@@ -268,11 +269,46 @@
        </Border>
        <TextBlock Name="LegacyInfo" Style="{StaticResource Info}" Margin="8,0,8,4" Text="已保留旧版 memory.json 备份，本页操作仅修改 SQLite。"/>
       </StackPanel>
+      <StackPanel Visibility="Collapsed">
+       <Border Style="{StaticResource Card}" Padding="18,11" Background="#EAF2EB" BorderBrush="#DDE8DD">
+        <DockPanel>
+         <Button Name="PauseCompany" DockPanel.Dock="Right" Content="开启免打扰" Background="#285761" Foreground="White" VerticalAlignment="Center"/>
+         <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+          <TextBlock Name="CompanyState" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Name="CompanyDetail" Style="{StaticResource Info}" Margin="0,4,0,0"/>
+         </StackPanel>
+        </DockPanel>
+       </Border>
+       <Border Style="{StaticResource Card}" Padding="18,10">
+        <StackPanel>
+         <UniformGrid Columns="2">
+          <CheckBox Name="PROACTIVE_ENABLED" FontWeight="SemiBold" Content="允许主动交流"/>
+          <CheckBox Name="PROACTIVE_VOICE" Content="朗读主动问候" Margin="8,7,0,7" ToolTip="仍受聊天窗口的朗读总开关和语音服务设置控制"/>
+         </UniformGrid>
+         <TextBlock Style="{StaticResource Info}" Margin="0,3,0,7" Text="向模型提供称呼和最多两条相关偏好。在线生成及朗读可能收费。"/>
+         <UniformGrid Columns="2">
+          <StackPanel Margin="0,0,8,0"><Label Content="间隔（5–240 分钟）" Target="{Binding ElementName=PROACTIVE_MINUTES}"/><TextBox Name="PROACTIVE_MINUTES" MaxLength="3"/></StackPanel>
+          <StackPanel Margin="8,0,0,0"><Label Content="每日上限（1–24 次）" Target="{Binding ElementName=PROACTIVE_DAILY_LIMIT}"/><TextBox Name="PROACTIVE_DAILY_LIMIT" MaxLength="2"/></StackPanel>
+         </UniformGrid>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}" Padding="18,11">
+        <StackPanel>
+         <TextBlock Text="定时免打扰" FontWeight="SemiBold" Margin="0,0,0,6"/>
+         <UniformGrid Columns="2">
+          <StackPanel Margin="0,0,8,0"><Label Content="开始时间" Target="{Binding ElementName=QUIET_START}"/><TextBox Name="QUIET_START" MaxLength="5"/></StackPanel>
+          <StackPanel Margin="8,0,0,0"><Label Content="结束时间" Target="{Binding ElementName=QUIET_END}"/><TextBox Name="QUIET_END" MaxLength="5"/></StackPanel>
+         </UniformGrid>
+         <TextBlock Style="{StaticResource Info}" Text="本机时间，可跨午夜。起止相同则关闭定时免打扰。仍可正常聊天。"/>
+        </StackPanel>
+       </Border>
+      </StackPanel>
      </Grid>
     </ScrollViewer>
     <Border Grid.Row="2" BorderBrush="#E2E6DE" BorderThickness="0,1,0,0" Padding="23,10">
      <DockPanel>
       <Button Name="Apply" Content="保存设置" DockPanel.Dock="Right" Background="#245763" Foreground="White" VerticalAlignment="Center"/>
+      <Button Name="PreviewGreeting" DockPanel.Dock="Right" Content="预览气泡" ToolTip="在桌宠上显示本地示例，不朗读、不联网、不计次。" Margin="0,0,10,0" Visibility="Collapsed" VerticalAlignment="Center"/>
       <TextBlock Name="Feedback" Margin="0,0,15,0" VerticalAlignment="Center" Style="{StaticResource Info}"/>
      </DockPanel>
     </Border>

@@ -12,7 +12,7 @@ partial class Desktop {
     Map fields;
     bool saving, privateMode, ttsOff;
     readonly string[] services = {"LLM","TTS","STT","VISION"};
-    readonly string[] pages = {"桌宠与快捷键","对话模型","语音","隐私与屏幕","记忆管理"};
+    readonly string[] pages = {"桌宠与快捷键","对话模型","语音","隐私与屏幕","记忆管理","自主陪伴"};
     T S<T>(string id) where T:class { return (T)settings.FindName(id); }
 
     void InitializeSettings() {
@@ -43,6 +43,12 @@ partial class Desktop {
             Send("testConnection");
         };
         BindMemory();
+        S<Button>("PauseCompany").Click+=delegate { ToggleCompany(); };
+        S<Button>("PreviewGreeting").Click+=delegate {
+            if(!pet.IsVisible) { Feedback("请先在托盘中显示桌宠。",true); return; }
+            Hint("想喝点什么吗？我也想泡杯茶了。");
+            Feedback("已在桌宠上预览。示例不朗读、不联网、不计次。",false);
+        };
         S<Slider>("PetSize").ValueChanged+=delegate { S<TextBlock>("SizeValue").Text=S<Slider>("PetSize").Value+"%"; };
         S<Slider>("PetOpacity").ValueChanged+=delegate { S<TextBlock>("OpacityValue").Text=S<Slider>("PetOpacity").Value+"%"; };
         foreach(string s in services) {
@@ -90,8 +96,10 @@ partial class Desktop {
         S<TextBlock>("PageTitle").Text=pages[page];
         S<ScrollViewer>("PageScroll").ScrollToTop();
         S<Button>("Apply").Visibility=page==4?Visibility.Collapsed:Visibility.Visible;
+        S<Button>("PreviewGreeting").Visibility=page==5?Visibility.Visible:Visibility.Collapsed;
         ResetConfirmation();
         Feedback(page==4?(privateMode?"无痕模式下不访问记忆。":"点击一条记忆即可查看、修改或删除。"):"保存后即刻生效，屏幕分享会暂停。",false);
+        if(page==5) Feedback("保存后重新计时。无痕、隐藏或锁屏时暂停问候。",false);
     }
 
     void Feedback(string text,bool error) {
@@ -105,6 +113,7 @@ partial class Desktop {
             var control=S<Control>(field.Key);
             if(control is TextBox) ((TextBox)control).Text=(string)field.Value;
             if(control is ComboBox) ((ComboBox)control).SelectedValue=(string)field.Value;
+            if(control is CheckBox) ((CheckBox)control).IsChecked=(string)field.Value=="true";
         }
         foreach(string s in services) {
             bool stored=(string)fields[s+"_HAS_KEY"]=="true";
@@ -133,6 +142,7 @@ partial class Desktop {
             return;
         }
         if(!ready || saving) return;
+        HoldCompany();
         if(!settings.IsVisible) FillSettings();
         S<ListBox>("Categories").SelectedIndex=page;
         ShowPage();
@@ -148,12 +158,12 @@ partial class Desktop {
             var control=S<Control>(field.Key);
             if(control is TextBox) patch[field.Key]=((TextBox)control).Text;
             if(control is ComboBox) patch[field.Key]=((ComboBox)control).SelectedValue;
+            if(control is CheckBox) patch[field.Key]=((CheckBox)control).IsChecked==true?"true":"false";
         }
         foreach(string s in services) {
             patch[s+"_API_KEY"]=S<PasswordBox>(s+"_API_KEY").Password;
             patch[s+"_CLEAR"]=S<CheckBox>(s+"_CLEAR").IsChecked==true?"true":"false";
         }
-        patch["PRIVATE_MODE"]=S<CheckBox>("PRIVATE_MODE").IsChecked==true?"true":"false";
         saving=true;
         S<Grid>("Pages").IsEnabled=S<Button>("Apply").IsEnabled=false;
         Feedback("正在保存…",false);

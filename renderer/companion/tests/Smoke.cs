@@ -126,6 +126,38 @@ partial class Desktop {
         ClickSetting("RemoveMemory");
         await Until(()=>entries.Length==2,"remove profile");
     }
+    async Task CheckCompany() {
+        S<ListBox>("Categories").SelectedIndex=5;
+        if(S<TextBox>("PROACTIVE_MINUTES").Text!="30" || S<TextBox>("PROACTIVE_DAILY_LIMIT").Text!="8" ||
+            S<CheckBox>("PROACTIVE_ENABLED").IsChecked!=true || S<CheckBox>("PROACTIVE_VOICE").IsChecked!=true)
+            throw new Exception("company defaults");
+        ClickSetting("PreviewGreeting");
+        if(P<Border>("Hint").Visibility!=Visibility.Visible || greetingVoice || greetingShown ||
+            !S<TextBlock>("CompanyState").Text.Contains("0 / 8")) throw new Exception("local preview");
+        S<TextBox>("QUIET_START").Text="26:00";
+        ApplySettings();
+        await Until(()=>!saving,"company time validation");
+        if(!S<TextBlock>("Feedback").Text.Contains("24 小时制")) throw new Exception("invalid quiet time");
+        S<TextBox>("QUIET_START").Text=S<TextBox>("QUIET_END").Text="00:00";
+        S<CheckBox>("PROACTIVE_VOICE").IsChecked=false;
+        ApplySettings();
+        await Until(()=>!saving && (string)fields["PROACTIVE_VOICE"]=="false","company preferences");
+        ClickSetting("PauseCompany");
+        await Until(()=>manualQuiet && quietItem.Checked && companyState=="免打扰","pause via settings");
+        Shot(settings,"company-paused");
+        quietItem.PerformClick();
+        await Until(()=>!manualQuiet && companyState=="陪伴中","resume via tray");
+        Edit(false);
+        chat.Hide();
+        Send("pulse",CanGreet());
+        await Until(()=>greetingShown && companyState=="等你回应","greeting bubble");
+        if(chat.IsVisible || P<Border>("Hint").Visibility!=Visibility.Visible || greetingVoice) throw new Exception("unexpected focus or voice");
+        Shot(pet,"greeting");
+        Interrupt();
+        await Until(()=>!greetingShown && companyState=="陪伴中","interrupt greeting");
+        OpenChat();
+        Edit(true);
+    }
     async Task CheckSettings() {
         Edit(true);
         await Task.Delay(200);
@@ -134,6 +166,7 @@ partial class Desktop {
             S<ListBox>("Categories").SelectedIndex=i;
             Shot(settings,i==0?"settings":"settings-"+i);
         }
+        await CheckCompany();
         await CheckMemory();
         S<ListBox>("Categories").SelectedIndex=1;
         S<Button>("TestConnection").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -226,7 +259,7 @@ partial class Desktop {
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
                 (HasModel ? "PASS: Live2D, gaze, turn, hair, blink, " : "PASS: no model, ") +
-                "settings, private mode, restore, interrupt, seven poses, speech envelope, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
+                "settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, speech envelope, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();
         } catch (Exception e) { Fail(e); }

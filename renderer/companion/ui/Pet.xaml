@@ -14,7 +14,7 @@
   </Canvas>
   <Border Name="Hint" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="5,6,5,0" Padding="12,8"
      CornerRadius="14,14,4,14" Background="#FFFCF5" BorderBrush="#DAC8AB" BorderThickness="1" Visibility="Collapsed">
-    <TextBlock Name="HintText" TextWrapping="Wrap" MaxHeight="40" FontSize="12" LineHeight="19"/>
+    <TextBlock Name="HintText" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="78" FontSize="12" LineHeight="19"/>
   </Border>
   <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="5,0,5,12" CornerRadius="22" Padding="12,7"
      Background="#FFFDF6" BorderBrush="#E4D2AF" BorderThickness="1">

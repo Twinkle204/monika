@@ -29,7 +29,7 @@ class Conversation {
       if (!job.signal.aborted) this.warn('朗读', e, id)
     } finally { if (this.speaking === job) this.speaking = null }
   }
-  async run({ action, value, id }, cfg, memory, watcher) {
+  async run({ action, value, id }, cfg, memory, watcher, greeting = '') {
     this.stop()
     const job = this.active = new AbortController()
     const { signal } = job
@@ -48,7 +48,7 @@ class Conversation {
       emit('question', text)
       let reply
       try {
-        reply = await chat(cfg, memory, text, context, s => emit('partial', redact(s, cfg)), signal)
+        reply = await chat(cfg, memory, text, context, s => emit('partial', redact(s, cfg)), signal, greeting)
       } catch (e) {
         if (signal.aborted) return
         warn('对话', e)

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const http = require('node:http')
 const { once } = require('node:events')
 const { config } = require('../services/config.cjs')
-const { chat, offline } = require('../services/dialogue.cjs')
+const { chat, offline, testConnection } = require('../services/dialogue.cjs')
 const { Watcher, describe, redact } = require('../services/screen.cjs')
 const { synthesize, transcribe, prosody } = require('../services/voice.cjs')
 const { request } = require('../services/api.cjs')
@@ -17,6 +17,11 @@ async function local(t) {
     const text = Buffer.concat(chunks).toString()
     const payload = req.headers['content-type'] === 'application/json' ? JSON.parse(text) : text
     calls.push({ path: req.url, auth: req.headers.authorization, payload })
+    if (payload.model === 'delayed-probe') {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      return res.end('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n')
+    }
     if (req.url.endsWith('/audio/transcriptions')) return res.end(JSON.stringify({ text: '今天好累' }))
     if (req.url.endsWith('/audio/speech')) {
       const wav = Buffer.alloc(48)
@@ -46,6 +51,14 @@ async function local(t) {
   }
   return { cfg: config(env), calls }
 }
+
+test('测试已保存的连接使用配置的超时，能等到延迟的流式响应', async t => {
+  const { cfg } = await local(t)
+  cfg.llm.model = 'delayed-probe'
+  const timer = t.mock.method(AbortSignal, 'timeout')
+  await testConnection(cfg)
+  assert.equal(timer.mock.calls[0].arguments[0], cfg.timeout)
+})
 
 test('本地兼容接口串联 ASR、视觉、流式 JSON、TTS，仅视觉接收图片', async t => {
   const { cfg, calls } = await local(t)

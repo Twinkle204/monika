@@ -62,6 +62,7 @@ partial class Desktop {
         menu.Items.Add("打开聊天", null, delegate { OpenChat(); });
         watchItem = menu.Items.Add("屏幕分享…", null, delegate { ToggleWatch(); });
         menu.Items.Add("打断当前任务", null, delegate { Interrupt(); });
+        BindCompany(menu);
         menu.Items.Add("设置中心", null, delegate { Edit(true); });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("退出", null, delegate { Application.Current.Shutdown(); });
@@ -101,6 +102,7 @@ partial class Desktop {
     }
     void ToggleChat() { if (chat.IsVisible) chat.Hide(); else OpenChat(); }
     void ToggleWatch() {
+        HoldCompany();
         if(watching) {Send("watch",false);return;}
         if(!ready || saving || busy || mic!=null) return;
         if(!pet.IsVisible) {pet.Show();visibilityItem.Text="隐藏";}
@@ -117,6 +119,7 @@ partial class Desktop {
     }
 
     void Interrupt() {
+        DismissGreeting();
         turnId++;
         EndMic(true);
         StopVoice();
@@ -158,6 +161,7 @@ partial class Desktop {
         C<Border>("Notice").MouseLeftButtonUp += delegate { Edit(true,1); };
         var input = C<TextBox>("Input");
         input.TextChanged += delegate {
+            if(input.Text.Length>0 && (greetingShown || greetingVoice || companyState=="准备问候")) HoldCompany();
             C<TextBlock>("Placeholder").Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
         };
         input.PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
@@ -184,6 +188,7 @@ partial class Desktop {
     void Submit() {
         var input = C<TextBox>("Input");
         if (!CanStart() || input.Text.Trim().Length == 0) return;
+        DismissGreeting();
         StopVoice();
         turnId++;
         busy = true;
@@ -229,6 +234,7 @@ partial class Desktop {
     }
     void BeginMic(bool key) {
         if (!CanStart()) return;
+        DismissGreeting();
         Send("silence");
         StopVoice();
         if (micIssue.Length != 0) { Notice(micIssue + "，仍可打字。"); return; }
@@ -264,6 +270,7 @@ partial class Desktop {
     }
 
     void StopVoice() {
+        greetingVoice=false;
         ignoreAudio = true;
         if (player != null) { player.Stop(); player = null; }
         levels=null;
@@ -279,11 +286,16 @@ partial class Desktop {
             Status("朗读中");
             try { await Task.Run(() => { if(player==voice) voice.PlaySync(); }); }
             catch { if(player==voice) { Log("播放失败"); Notice("播放失败，请检查扬声器与 WAV 音频格式。"); } }
-            finally { if (player == voice) { player = null; levels=null; Status(""); } }
+            finally { if (player == voice) { player = null; greetingVoice=false; levels=null; Status(""); } }
         }
     }
     void Dispose() {
         closing = true;
+        companyClock.Stop();
+        if(!smoke) {
+            Microsoft.Win32.SystemEvents.SessionSwitch-=OnSessionSwitch;
+            Microsoft.Win32.SystemEvents.PowerModeChanged-=OnPower;
+        }
         motion.Stop(); hintTimer.Stop(); poll.Stop();
         if (mic != null) mic.Dispose();
         if (player != null) player.Stop();

@@ -2,11 +2,12 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { config } = require('./config.cjs')
+const { config, proactiveDefaults, proactiveConfig } = require('./config.cjs')
 const { Notice } = require('./api.cjs')
 
 const services = ['LLM', 'VISION', 'STT', 'TTS']
 const defaults = {
+  ...proactiveDefaults,
   USER_NAME: '', RECENT_TURNS: '10', API_TIMEOUT_SECONDS: '45', PRIVATE_MODE: 'false',
   PTT_KEY: 'F8', STOP_KEY: 'F9', SCREEN_INTERVAL_SECONDS: '10', SCREEN_EXCLUDE: config({}).exclude,
   STT_PROVIDER: 'api', STT_LANGUAGE: 'zh', WHISPER_MODEL_DIR: '',
@@ -39,6 +40,7 @@ function crypt(values, encrypt) {
 }
 
 function validate(env) {
+  try { proactiveConfig(env) } catch (e) { throw new Notice(e.message) }
   function range(key, name, min, max, integer = true) {
     const n = Number(env[key])
     if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n)))

@@ -3,6 +3,21 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { parseEnv } = require('node:util')
 const root = path.resolve(__dirname, '../../..')
+const proactiveDefaults = {
+  PROACTIVE_ENABLED: 'true', PROACTIVE_VOICE: 'true', PROACTIVE_MINUTES: '30',
+  PROACTIVE_DAILY_LIMIT: '8', QUIET_START: '22:00', QUIET_END: '08:00'
+}
+
+function proactiveConfig(env) {
+  const values = { ...proactiveDefaults, ...env }
+  const { PROACTIVE_ENABLED: enabled, PROACTIVE_VOICE: voice, QUIET_START: start, QUIET_END: end } = values
+  const minutes = Number(values.PROACTIVE_MINUTES), limit = Number(values.PROACTIVE_DAILY_LIMIT)
+  if (![enabled, voice].every(x => ['true','false'].includes(x))) throw Error('请选择有效的主动交流开关')
+  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 240) throw Error('主动交流间隔应在 5 到 240 分钟之间')
+  if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw Error('每日上限应在 1 到 24 次之间')
+  if (![start, end].every(x => /^([01]\d|2[0-3]):[0-5]\d$/.test(x))) throw Error('免打扰时间请填写为 24 小时制，例如 22:00')
+  return { enabled: enabled === 'true', voice: voice === 'true', minutes, limit, start, end }
+}
 
 function config(env) {
   const notices = []
@@ -58,8 +73,14 @@ function config(env) {
   if (stt.provider === 'api' && stt.issue) notices.push(stt.issue + (stt.dir ? '，将尝试本地识别' : ''))
   if (stt.provider === 'local' && !stt.dir) notices.push('本地识别需要 WHISPER_MODEL_DIR')
   if (tts.provider === 'api' && tts.issue) notices.push(tts.issue)
+  let proactive
+  try { proactive = proactiveConfig(env) }
+  catch (e) {
+    notices.push(e.message + '，已暂停主动交流')
+    proactive = proactiveConfig({ PROACTIVE_ENABLED: 'false' })
+  }
   return {
-    llm, vision, stt, tts, notices,
+    llm, vision, stt, tts, notices, proactive,
     name: (env.USER_NAME || '').slice(0, 50),
     turns: Math.floor(number('RECENT_TURNS', 10, 1, 100)),
     timeout: number('API_TIMEOUT_SECONDS', 45, 3, 300) * 1000,
@@ -70,4 +91,4 @@ function config(env) {
     ptt: (env.PTT_KEY || 'F8').toUpperCase(), stop: env.STOP_KEY || 'F9'
   }
 }
-module.exports = { root, config }
+module.exports = { root, config, proactiveDefaults, proactiveConfig }

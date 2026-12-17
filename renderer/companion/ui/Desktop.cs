@@ -127,7 +127,7 @@ partial class Desktop {
         P<Canvas>("Figure").RenderTransform = offset;
         motion.Tick += delegate { Animate(); };
         if (SystemParameters.ClientAreaAnimation) motion.Start();
-        hintTimer.Tick += delegate { hintTimer.Stop(); P<Border>("Hint").Visibility = Visibility.Collapsed; };
+        hintTimer.Tick += delegate { DismissGreeting(); hintTimer.Stop(); P<Border>("Hint").Visibility = Visibility.Collapsed; };
         Pose("neutral", .5);
         figureHeight=P<Canvas>("Figure").Height;
         InitializeSettings();
@@ -178,6 +178,15 @@ partial class Desktop {
     void Receive(string kind, object value) {
         var v = value as Map;
         switch (kind) {
+            case "company": UpdateCompany(v); break;
+            case "greeting": Greet((string)value); break;
+            case "greetingAudio":
+                if(CanGreet() && greetingShown && !muted && !ttsOff) {
+                    greetingVoice=true;
+                    Play(Convert.FromBase64String((string)value));
+                }
+                break;
+            case "greetingVoiceError": Banner((string)value); break;
             case "tested":
                 S<Button>("TestConnection").IsEnabled=true;
                 if(S<ListBox>("Categories").SelectedIndex==1 && !saving)
@@ -390,6 +399,8 @@ partial class Desktop {
         C<Border>("Notice").Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
     void Hint(string text) {
+        DismissGreeting();
+        hintTimer.Interval=TimeSpan.FromSeconds(5);
         P<TextBlock>("HintText").Text = text;
         P<Border>("Hint").Visibility = Visibility.Visible;
         hintTimer.Stop();
@@ -405,7 +416,8 @@ partial class Desktop {
         string mode=local?"本地文字":"陪伴中";
         C<TextBlock>("Presence").Text=(privateMode?"无痕 · ":"")+(text!=""?text:!ready?"正在准备":mode);
         string watchText=singleView?(waitingView?"正在查看":"已看一次"):"持续观察";
-        P<TextBlock>("PetState").Text=watching?watchText:text!=""?text:privateMode?"无痕中":"陪伴中";
+        P<TextBlock>("PetState").Text=watching?watchText:text!=""?text:privateMode?"无痕中":
+            companyState=="已关闭" || companyState=="今日已满"?"陪伴中":companyState;
         P<System.Windows.Shapes.Ellipse>("Dot").Fill=Ink(watching?"#169472":"#8BA0AB");
         C<Button>("Watch").Content=watching?(singleView?"取消单次":"暂停观察"):"看屏幕";
         C<Button>("Watch").Background=Ink(watching?"#D7EEE2":"#EDECE5");
