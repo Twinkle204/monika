@@ -1,0 +1,216 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="莫妮卡 · 设置中心" Width="762" Height="604" WindowStyle="None" ResizeMode="NoResize"
+ AllowsTransparency="True" Background="Transparent" Topmost="True" WindowStartupLocation="CenterScreen"
+ FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#213F48" UseLayoutRounding="True"
+ TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="16,9"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="#EBEFED"/><Setter Property="Foreground" Value="#254E54"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Border Name="Shell" CornerRadius="9" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shell" Property="Opacity" Value=".82"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Shell" Property="Opacity" Value=".44"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ListBoxItem">
+   <Setter Property="Foreground" Value="#405D5D"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ListBoxItem">
+     <Border Name="Nav" Margin="0,3" Background="Transparent" CornerRadius="10" Padding="16,12">
+      <ContentPresenter/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Nav" Property="Background" Value="#DFE6DE"/></Trigger>
+      <Trigger Property="IsSelected" Value="True">
+       <Setter TargetName="Nav" Property="Background" Value="#285761"/><Setter Property="Foreground" Value="White"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="Label">
+   <Setter Property="Foreground" Value="#506868"/><Setter Property="FontSize" Value="13"/>
+   <Setter Property="Padding" Value="0,4,0,6"/><Setter Property="Target" Value="{x:Null}"/>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="BorderBrush" Value="#D4DCD7"/><Setter Property="Padding" Value="8,7"/>
+   <Setter Property="Foreground" Value="#213F48"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="MaxLength" Value="2048"/><Setter Property="Margin" Value="0,0,0,9"/>
+  </Style>
+  <Style TargetType="PasswordBox">
+   <Setter Property="BorderBrush" Value="#D4DCD7"/><Setter Property="Padding" Value="8,7"/>
+   <Setter Property="MaxLength" Value="1024"/><Setter Property="Margin" Value="0,0,0,9"/>
+  </Style>
+  <Style TargetType="ComboBox"><Setter Property="Height" Value="34"/><Setter Property="Margin" Value="0,0,0,9"/></Style>
+  <Style TargetType="CheckBox"><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Margin" Value="0,7"/></Style>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="CornerRadius" Value="14"/><Setter Property="Background" Value="White"/>
+   <Setter Property="Padding" Value="18,15"/><Setter Property="Margin" Value="0,0,0,13"/>
+   <Setter Property="BorderBrush" Value="#E4E5DC"/><Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style x:Key="Info" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#627979"/>
+   <Setter Property="LineHeight" Value="20"/><Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+ </Window.Resources>
+ <Border Margin="9" CornerRadius="19" BorderThickness="1" BorderBrush="#D7D6C9" Background="#FBFAF5">
+  <Border.Effect><DropShadowEffect BlurRadius="13" ShadowDepth="2" Opacity=".22"/></Border.Effect>
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="186"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Border Background="#EEF1E9" CornerRadius="18,0,0,18" Padding="14,26">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top" Margin="12,0,0,28">
+      <TextBlock FontSize="20" FontWeight="Bold"><Run Foreground="#B18339">✦ </Run>莫妮卡</TextBlock>
+      <TextBlock Text="桌面陪伴  /  v0.2" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
+     </StackPanel>
+     <TextBlock Name="ModeSummary" DockPanel.Dock="Bottom" Margin="11,0,0,0" Style="{StaticResource Info}"/>
+     <ListBox Name="Categories" BorderThickness="0" Background="Transparent" SelectedIndex="0"
+       ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE7F4;</Run>　桌宠与快捷键</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE8BD;</Run>　对话模型</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE767;</Run>　语音</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE72E;</Run>　隐私与屏幕</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE8F1;</Run>　记忆管理</TextBlock></ListBoxItem>
+     </ListBox>
+    </DockPanel>
+   </Border>
+   <Grid Grid.Column="1">
+    <Grid.RowDefinitions><RowDefinition Height="80"/><RowDefinition Height="*"/><RowDefinition Height="75"/></Grid.RowDefinitions>
+    <DockPanel Name="SettingsHeader" Margin="26,0,20,0" Background="Transparent">
+     <Button Name="ExitSettings" DockPanel.Dock="Right" Background="Transparent" FontSize="20" Padding="10,3" Content="×" ToolTip="取消并关闭"/>
+     <TextBlock Name="PageTitle" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Name="PageScroll" VerticalScrollBarVisibility="Auto" Margin="24,0,9,0">
+     <Grid Name="Pages" Margin="1,0,14,0">
+      <StackPanel>
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="显示与互动" FontWeight="SemiBold" Margin="0,0,0,8"/>
+         <DockPanel><TextBlock Name="SizeValue" DockPanel.Dock="Right" Foreground="#27656B"/><TextBlock Text="桌宠大小"/></DockPanel>
+         <Slider Name="PetSize" Minimum="75" Maximum="175" TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,8,0,12"/>
+         <DockPanel><TextBlock Name="OpacityValue" DockPanel.Dock="Right" Foreground="#27656B"/><TextBlock Text="不透明度"/></DockPanel>
+         <Slider Name="PetOpacity" Minimum="50" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,8,0,10"/>
+         <UniformGrid Columns="2">
+          <CheckBox Name="AlwaysOnTop" Content="桌宠保持置顶"/>
+          <CheckBox Name="Follow" Content="视线跟随鼠标" ToolTip="仅在动态模型下生效，无需读取屏幕"/>
+         </UniformGrid>
+         <TextBlock Text="拖动后自动记住位置。视线跟随只用鼠标坐标，需要动态模型。" Style="{StaticResource Info}" Margin="0,5,0,0"/>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="全局快捷键" FontWeight="SemiBold" Margin="0,0,0,8"/>
+         <UniformGrid Columns="2">
+          <StackPanel Margin="0,0,8,0"><Label Content="按住说话"/><TextBox Name="PTT_KEY" MaxLength="3" CharacterCasing="Upper"/></StackPanel>
+          <StackPanel Margin="8,0,0,0"><Label Content="打断当前任务"/><TextBox Name="STOP_KEY" MaxLength="3" CharacterCasing="Upper"/></StackPanel>
+         </UniformGrid>
+         <TextBlock Style="{StaticResource Info}" Text="可选 F1 至 F24。打断会终止当前对话、录音和朗读，并暂停看屏幕。"/>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+      <StackPanel Visibility="Collapsed">
+       <Border Style="{StaticResource Card}">
+        <StackPanel Name="LlmPanel">
+         <DockPanel Margin="0,0,0,6">
+          <Button Name="TestConnection" Content="测试已保存的连接" DockPanel.Dock="Right" Padding="10,6" FontSize="12"
+           ToolTip="向已保存的对话接口发送一次测试请求，不附带聊天、记忆或画面。可能产生 API 费用。"/>
+          <TextBlock Text="对话服务" FontWeight="SemiBold" VerticalAlignment="Center"/>
+         </DockPanel>
+         <TextBlock Style="{StaticResource Info}" Margin="0,0,0,10" Text="留空即可用本地简短回复。启用外部接口时，当前消息和允许使用的历史会发送到该服务。"/>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <UniformGrid Columns="2">
+          <StackPanel Margin="0,0,8,0"><Label Content="你的称呼（可选）"/><TextBox Name="USER_NAME" MaxLength="20"/></StackPanel>
+          <StackPanel Margin="8,0,0,0"><Label Content="请求超时（3–300 秒）"/><TextBox Name="API_TIMEOUT_SECONDS"/></StackPanel>
+         </UniformGrid>
+         <TextBlock Style="{StaticResource Info}" Text="新密钥使用当前 Windows 账户加密保存。原 .env 保持不动。更换地址时请重新填写或清除密钥。"/>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+      <StackPanel Visibility="Collapsed">
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="回复朗读" FontWeight="SemiBold" Margin="0,0,0,10"/>
+         <ComboBox Name="TTS_PROVIDER">
+          <ComboBoxItem Tag="system">Windows 本机语音</ComboBoxItem><ComboBoxItem Tag="api">语音合成接口</ComboBoxItem><ComboBoxItem Tag="off">关闭朗读</ComboBoxItem>
+         </ComboBox>
+         <StackPanel Name="TtsDetails">
+          <StackPanel Name="TtsPanel"/>
+          <Label Content="音色（本机可留空，接口填音色 ID）"/><TextBox Name="TTS_VOICE"/>
+          <UniformGrid Columns="2">
+           <StackPanel Margin="0,0,8,0"><Label Content="语速（0.5–2）"/><TextBox Name="TTS_RATE"/></StackPanel>
+           <StackPanel Margin="8,0,0,0"><Label Content="音调（0.5–2）"/><TextBox Name="TTS_PITCH"/></StackPanel>
+          </UniformGrid>
+         </StackPanel>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="按住说话" FontWeight="SemiBold" Margin="0,0,0,10"/>
+         <ComboBox Name="STT_PROVIDER">
+          <ComboBoxItem Tag="off">关闭录音</ComboBoxItem><ComboBoxItem Tag="api">语音识别接口</ComboBoxItem><ComboBoxItem Tag="local">本机 Whisper</ComboBoxItem>
+         </ComboBox>
+         <StackPanel Name="SttDetails">
+          <StackPanel Name="SttPanel"/>
+          <Label Content="识别语言"/><TextBox Name="STT_LANGUAGE"/>
+          <Label Content="本机 Whisper 模型目录（接口失败时也可用作回退）"/><TextBox Name="WHISPER_MODEL_DIR"/>
+         </StackPanel>
+         <TextBlock Style="{StaticResource Info}" Text="使用外部接口时，识别会发送录音，合成会发送回复文字。"/>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+      <StackPanel Visibility="Collapsed">
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <CheckBox Name="PRIVATE_MODE" FontWeight="SemiBold" Content="无痕对话"/>
+         <TextBlock Style="{StaticResource Info}" Text="不读写本地对话和记忆，切换时清空当前聊天窗口。已有存档保留。已配置的外部服务仍会接收本次请求。"/>
+         <Label Content="普通模式保留最近对话（1–100 轮）" Margin="0,10,0,0"/><TextBox Name="RECENT_TURNS"/>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="屏幕分享" FontWeight="SemiBold" Margin="0,0,0,7"/>
+         <TextBlock Style="{StaticResource Info}" Text="启动时关闭。在聊天里选「看一次」或「连续观察」才会发送鼠标所在屏幕的截图。单次摘要仅用于下一条消息，连续模式仅在询问画面时附带摘要。含画面的对话不写入本地记忆。"/>
+         <Label Content="连续观察间隔（3–3600 秒）" Margin="0,9,0,0"/><TextBox Name="SCREEN_INTERVAL_SECONDS"/>
+         <Label Content="遇到以下应用或窗口标题就暂停本次截图（逗号分隔）"/>
+         <TextBox Name="SCREEN_EXCLUDE" TextWrapping="Wrap" Height="64" VerticalScrollBarVisibility="Auto"/>
+         <StackPanel Name="VisionPanel"/>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+      <StackPanel Visibility="Collapsed">
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="长期记忆" FontWeight="SemiBold"/>
+         <TextBlock Style="{StaticResource Info}" Margin="0,8,0,14" Text="可将称呼单独写成一行，例如「称呼：小林」。只修改摘要会保留最近对话。敏感字段会自动过滤，请勿输入真实密钥。"/>
+         <TextBox Name="Notes" Height="210" MaxLength="6000" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+         <DockPanel Margin="0,6,0,0">
+          <Button Name="Erase" Content="清空全部记忆" Background="#FCEEE7" Foreground="#9B4E39" DockPanel.Dock="Left"/>
+          <Button Name="Save" Content="保存摘要" HorizontalAlignment="Right"/>
+         </DockPanel>
+        </StackPanel>
+       </Border>
+       <TextBlock Name="Config" Style="{StaticResource Info}" Margin="8,0,8,0"/>
+      </StackPanel>
+     </Grid>
+    </ScrollViewer>
+    <Border Grid.Row="2" BorderBrush="#E2E6DE" BorderThickness="0,1,0,0" Padding="23,10">
+     <DockPanel>
+      <Button Name="Apply" Content="保存设置" DockPanel.Dock="Right" Background="#245763" Foreground="White" VerticalAlignment="Center"/>
+      <TextBlock Name="Feedback" Margin="0,0,15,0" VerticalAlignment="Center" Style="{StaticResource Info}"/>
+     </DockPanel>
+    </Border>
+   </Grid>
+  </Grid>
+ </Border>
+</Window>

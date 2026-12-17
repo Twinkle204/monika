@@ -1,5 +1,6 @@
 'use strict'
 const { request, object, Notice } = require('./api.cjs')
+const { redact } = require('./privacy.cjs')
 const emotions = ['neutral', 'happy', 'shy', 'worried', 'sad', 'surprised', 'thinking']
 const unseen = '我这边没看清'
 const unavailable = '那个……我现在只能在本地陪你聊几句。这个问题，我还答不上来。'
@@ -16,21 +17,21 @@ const role = [
 ].join('\n')
 
 function asksScreen(text) {
-  if (/(怎么|如何|原理|教程|代码).*(截图|截屏|屏幕共享|屏幕录制)|屏幕(分辨率是什么|有哪些种类)/.test(text)) return false
-  return /(?:屏幕|画面|截[图屏]|桌面上|看[得不]?见我|我在看什么|我在干什么|我在做什么|你看到[了的]?什么|(?:当前|这个|眼前|打开的|看看|现在的).{0,8}(?:网页|文档|页面|窗口|报错|网站)|what.*(?:screen|see))/i.test(text)
+  if (/(怎么|如何|原理|教程|代码).*(截图|截屏|屏幕共享|屏幕录制)|屏幕(是什么|分辨率是什么|有哪些种类)/.test(text)) return false
+  return /(?:(?:看|读|分析|描述|检查|解释|当前|此时|现在).{0,10}(?:屏幕|画面|截[图屏]|桌面|网页|文档|页面|窗口|报错|网站)|(?:屏幕|画面|截[图屏]|桌面上).{0,20}(?:什么|怎么|哪|吗|？|\?)|看[得不]?见我|我在看什么|我在干什么|我在做什么|你看到[了的]?什么|(?:这个|眼前|打开的).{0,8}(?:网页|文档|页面|窗口|报错|网站)|what.*(?:screen|see))/i.test(text)
 }
 
 function messages(memory, cfg, text, scene) {
   const context = {
     此刻: new Date().toLocaleString('zh-CN', { timeZoneName: 'short' }),
-    称呼: memory.name(cfg.name) || '你', 记忆: memory.data.summary,
+    称呼: cfg.private ? '你' : redact(memory.name(cfg.name) || '你', cfg), 记忆: cfg.private ? '' : redact(memory.data.summary, cfg),
     当前屏幕: scene || '不可用'
   }
   return [{ role: 'system', content: role + '\n参考数据 ' + JSON.stringify(context) },
-    ...memory.data.history.filter(turn => turn.speech !== unavailable).flatMap(turn => [
-      { role: 'user', content: turn.user },
-      { role: 'assistant', content: JSON.stringify({ speech: turn.speech }) }
-    ]), { role: 'user', content: text }]
+    ...(cfg.private ? [] : memory.data.history).filter(turn => turn.speech !== unavailable && !asksScreen(turn.user)).flatMap(turn => [
+      { role: 'user', content: redact(turn.user, cfg) },
+      { role: 'assistant', content: JSON.stringify({ speech: redact(turn.speech, cfg) }) }
+    ]), { role: 'user', content: redact(text, cfg) }]
 }
 
 function reply(speech, emotion = 'neutral', intensity = 0.55, action = '', look_at_screen = false) {
@@ -128,4 +129,12 @@ async function chat(cfg, memory, text, scene, update, signal) {
     Number.isFinite(r.intensity) ? Math.min(1, Math.max(0, r.intensity)) : 0.5,
     typeof r.action === 'string' ? r.action.slice(0, 80) : '', r.look_at_screen === true)
 }
-module.exports = { chat, asksScreen, offline, unseen, stream, messages }
+
+async function testConnection(cfg, signal) {
+  if (cfg.llm.issue) throw new Notice(cfg.llm.issue)
+  const output = await request(cfg.llm, '/chat/completions', {
+    messages: [{ role: 'user', content: '只回复 OK' }], stream: true
+  }, Math.min(15, cfg.timeout), res => stream(res), signal)
+  if (!output?.trim()) throw new Notice('已连接，但服务没有返回正文')
+}
+module.exports = { chat, asksScreen, offline, unseen, stream, messages, testConnection }

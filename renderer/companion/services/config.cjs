@@ -63,7 +63,8 @@ function config(env) {
     name: (env.USER_NAME || '').slice(0, 50),
     turns: Math.floor(number('RECENT_TURNS', 10, 1, 100)),
     timeout: number('API_TIMEOUT_SECONDS', 45, 3, 300) * 1000,
-    enabled: env.SCREEN_ENABLED === 'true',
+    enabled: false,
+    private: env.PRIVATE_MODE === 'true',
     interval: number('SCREEN_INTERVAL_SECONDS', 10, 3, 3600) * 1000,
     exclude: env.SCREEN_EXCLUDE ?? 'WeChat,Weixin,微信,QQ,Telegram,Discord,Slack,Teams,飞书,钉钉,Bitwarden,KeePass,1Password,.env',
     ptt: (env.PTT_KEY || 'F8').toUpperCase(), stop: env.STOP_KEY || 'F9'

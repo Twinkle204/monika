@@ -15,7 +15,8 @@ partial class Desktop {
     Forms.NotifyIcon tray;
     Forms.ToolStripItem visibilityItem, watchItem;
     IntPtr hwnd;
-    int pttKey;
+    int pttKey, turnId;
+    bool keysInitialized;
     bool erase, ignoreAudio, keyHeld;
     SoundPlayer player;
     Microphone mic;
@@ -39,21 +40,10 @@ partial class Desktop {
         }
         menu.Items.Add(new Separator());
         var gaze=new MenuItem { Header="视线跟随", IsCheckable=true, IsChecked=follow };
-        gaze.Click+=delegate { follow=gaze.IsChecked; };
+        gaze.Click+=delegate { follow=gaze.IsChecked; StoreView(); };
         menu.Items.Add(gaze);
-        var large=new MenuItem { Header="放大显示", IsCheckable=true };
-        large.Click+=delegate {
-            double size=large.IsChecked ? 1.55 : 1;
-            double bottom=pet.Top+pet.Height, right=pet.Left+pet.Width;
-            P<Canvas>("Figure").LayoutTransform=new System.Windows.Media.ScaleTransform(size,size);
-            pet.Width=238*size; pet.Height=88+260*size;
-            var display=Forms.Screen.FromHandle(hwnd).WorkingArea;
-            var convert=PresentationSource.FromVisual(pet).CompositionTarget.TransformFromDevice;
-            Point corner=convert.Transform(new Point(display.Left,display.Top));
-            pet.Top=Math.Max(corner.Y,bottom-pet.Height);
-            pet.Left=Math.Max(corner.X,right-pet.Width);
-            if(chat.IsVisible) Position();
-        };
+        var large=new MenuItem { Header="放大显示", IsCheckable=true, IsChecked=scaleFactor>1 };
+        large.Click+=delegate { ResizePet(large.IsChecked?1.55:1); StoreView(); };
         menu.Items.Add(large);
         return menu;
     }
@@ -62,18 +52,17 @@ partial class Desktop {
         var menu = new Forms.ContextMenuStrip();
         visibilityItem = menu.Items.Add("隐藏", null, delegate {
             if (pet.IsVisible) {
-                Send("watch", false);
-                EndMic(true);
-                StopVoice();
+                Interrupt();
+                Edit(false);
                 chat.Hide();
                 pet.Hide();
                 visibilityItem.Text = "显示";
             } else { pet.Show(); visibilityItem.Text = "隐藏"; }
         });
         menu.Items.Add("打开聊天", null, delegate { OpenChat(); });
-        watchItem = menu.Items.Add("继续看屏幕", null, delegate { ToggleWatch(); });
-        menu.Items.Add("打断朗读", null, delegate { StopVoice(); });
-        menu.Items.Add("设置与记忆", null, delegate { OpenChat(); Edit(true); });
+        watchItem = menu.Items.Add("屏幕分享…", null, delegate { ToggleWatch(); });
+        menu.Items.Add("打断当前任务", null, delegate { Interrupt(); });
+        menu.Items.Add("设置中心", null, delegate { Edit(true); });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("退出", null, delegate { Application.Current.Shutdown(); });
         string iconPath=Path.Combine(Folder, "../resources/tray.png");
@@ -112,19 +101,32 @@ partial class Desktop {
     }
     void ToggleChat() { if (chat.IsVisible) chat.Hide(); else OpenChat(); }
     void ToggleWatch() {
-        if (!pet.IsVisible) { pet.Show(); visibilityItem.Text = "隐藏"; }
-        Send("watch", !watching);
+        if(watching) {Send("watch",false);return;}
+        if(!ready || saving || busy || mic!=null) return;
+        if(!pet.IsVisible) {pet.Show();visibilityItem.Text="隐藏";}
+        var menu=new ContextMenu {FontFamily=pet.FontFamily,FontSize=13};
+        var once=new MenuItem {Header="看一次  ·  供下一条消息使用"};
+        var auto=new MenuItem {Header="连续观察  ·  每 "+interval+" 秒"};
+        once.Click+=delegate {Send("watch","once");};
+        auto.Click+=delegate {Send("watch",true);};
+        menu.Items.Add(new MenuItem {Header="将鼠标所在屏幕的截图发给视觉服务",IsEnabled=false});
+        menu.Items.Add(once);
+        menu.Items.Add(auto);
+        menu.Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        menu.IsOpen=true;
     }
-    void Edit(bool show) {
-        C<Border>("Editor").Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        C<Button>("Settings").Content = show ? "返回聊天" : "记忆与设置";
-        if (show) {
-            C<TextBox>("Notes").Text = summary;
-            C<TextBlock>("Feedback").Text = "";
-            erase = false;
-            C<Button>("Erase").Content = "清空全部记忆";
-        }
+
+    void Interrupt() {
+        turnId++;
+        EndMic(true);
+        StopVoice();
+        Send("stop");
+        if(pending!=null) {pending.Text="已打断";pending=null;}
+        if(busy) Pose("neutral",.5);
+        busy=false;
+        Status("");
     }
+
     void Bind() {
         pet.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
             if (!closing && tray != null) { e.Cancel = true; visibilityItem.PerformClick(); }
@@ -137,26 +139,23 @@ partial class Desktop {
             pet.DragMove();
             var end = Forms.Cursor.Position;
             if (Math.Abs(origin.X - end.X) + Math.Abs(origin.Y - end.Y) < 5) ToggleChat();
-            else if (chat.IsVisible) Position();
+            else { ClampPet(); StoreView(); if(chat.IsVisible) Position(); }
         };
         P<TextBlock>("NameButton").MouseLeftButtonUp += delegate { ToggleChat(); };
         P<StackPanel>("PetWatch").MouseLeftButtonUp += delegate { ToggleWatch(); };
         C<Grid>("Header").MouseLeftButtonDown += delegate { chat.DragMove(); };
         C<Button>("Close").Click += delegate { chat.Hide(); };
         C<Button>("Watch").Click += delegate { ToggleWatch(); };
-        C<Button>("Stop").Click += delegate { StopVoice(); };
-        C<Button>("Mute").Click += delegate { muted = !muted; StopVoice(); Send("mute", muted); Status(activity); };
-        C<Button>("Settings").Click += delegate { Edit(!C<Border>("Editor").IsVisible); };
-        C<Border>("Notice").MouseLeftButtonUp += delegate { Edit(true); };
-        C<Button>("Save").Click += delegate { Send("save", C<TextBox>("Notes").Text); };
-        C<Button>("Erase").Click += delegate {
-            if (erase) Send("clear");
-            else {
-                erase = true;
-                C<Button>("Erase").Content = "确认清空";
-                C<TextBlock>("Feedback").Text = "摘要和最近对话都会删除，无法恢复。";
-            }
+        C<Button>("Stop").Click += delegate { Interrupt(); };
+        C<Button>("Mute").Click += delegate {
+            muted=!muted;
+            if(muted) StopVoice();
+            Send("mute", muted);
+            StoreView();
+            Status(activity);
         };
+        C<Button>("Settings").Click += delegate { Edit(true); };
+        C<Border>("Notice").MouseLeftButtonUp += delegate { Edit(true,1); };
         var input = C<TextBox>("Input");
         input.TextChanged += delegate {
             C<TextBlock>("Placeholder").Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
@@ -165,7 +164,7 @@ partial class Desktop {
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; Submit(); }
         };
         chat.PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
-            if (e.Key == Key.Escape) { EndMic(true); StopVoice(); Edit(false); }
+            if (e.Key == Key.Escape) { Interrupt(); }
         };
         C<Button>("Send").Click += delegate { Submit(); };
         var hold = C<Button>("Mic");
@@ -184,8 +183,9 @@ partial class Desktop {
 
     void Submit() {
         var input = C<TextBox>("Input");
-        if (!ready || busy || mic != null || input.Text.Trim().Length == 0) return;
+        if (!CanStart() || input.Text.Trim().Length == 0) return;
         StopVoice();
+        turnId++;
         busy = true;
         ignoreAudio = false;
         Status("正在想…");
@@ -200,29 +200,36 @@ partial class Desktop {
     }
     void BindKeys(string ptt, string stop) {
         C<TextBlock>("Shortcut").Text = ptt + " 说话 · " + stop + " 打断";
-        hwnd = new WindowInteropHelper(pet).Handle;
-        HwndSource.FromHwnd(hwnd).AddHook(KeyEvent);
+        if(!keysInitialized) {
+            hwnd = new WindowInteropHelper(pet).Handle;
+            HwndSource.FromHwnd(hwnd).AddHook(KeyEvent);
+            poll.Tick += delegate {
+                if ((keyHeld && GetAsyncKeyState(pttKey) >= 0) || DateTime.UtcNow - started >= TimeSpan.FromSeconds(60))
+                    EndMic(false);
+            };
+            keysInitialized=true;
+        } else {
+            UnregisterHotKey(hwnd,1);
+            UnregisterHotKey(hwnd,2);
+        }
         pttKey = FunctionKey(ptt);
         int interrupt = FunctionKey(stop);
         if (pttKey == 0 || !RegisterHotKey(hwnd, 1, 0x4000, pttKey))
             Notice("PTT_KEY 无效或被占用，可按住聊天框的麦克风。");
         if (interrupt == 0 || !RegisterHotKey(hwnd, 2, 0x4000, interrupt))
             Notice("STOP_KEY 无效或被占用，可点击打断。");
-        poll.Tick += delegate {
-            if ((keyHeld && GetAsyncKeyState(pttKey) >= 0) || DateTime.UtcNow - started >= TimeSpan.FromSeconds(60))
-                EndMic(false);
-        };
     }
     IntPtr KeyEvent(IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) {
         if (msg == 0x0312 && !smoke) {
             handled = true;
             if (wParam.ToInt32() == 1) { OpenChat(); BeginMic(true); }
-            else StopVoice();
+            else Interrupt();
         }
         return IntPtr.Zero;
     }
     void BeginMic(bool key) {
-        if (!ready || busy || mic != null) return;
+        if (!CanStart()) return;
+        Send("silence");
         StopVoice();
         if (micIssue.Length != 0) { Notice(micIssue + "，仍可打字。"); return; }
         try {
@@ -247,6 +254,7 @@ partial class Desktop {
             try {
                 var wav = rec.Finish();
                 if (wav == null) { Notice("录音太短，请按住说完再松开。"); return; }
+                turnId++;
                 busy = true;
                 ignoreAudio = false;
                 Status("识别中");
@@ -257,7 +265,6 @@ partial class Desktop {
 
     void StopVoice() {
         ignoreAudio = true;
-        Send("stop");
         if (player != null) { player.Stop(); player = null; }
         levels=null;
         if (activity == "朗读中") Status("");
@@ -270,8 +277,8 @@ partial class Desktop {
             levels=Motion.Envelope(wav);
             voiceStart=clock.Elapsed.TotalSeconds;
             Status("朗读中");
-            try { await Task.Run(() => voice.PlaySync()); }
-            catch { Log("播放失败"); Notice("播放失败，请检查扬声器与 WAV 音频格式。"); }
+            try { await Task.Run(() => { if(player==voice) voice.PlaySync(); }); }
+            catch { if(player==voice) { Log("播放失败"); Notice("播放失败，请检查扬声器与 WAV 音频格式。"); } }
             finally { if (player == voice) { player = null; levels=null; Status(""); } }
         }
     }

@@ -2,6 +2,12 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { Notice } = require('./api.cjs')
+const { redact } = require('./privacy.cjs')
+
+function filtered(summary, history, cfg, turns) {
+  return { summary: redact(summary, cfg), history: history.slice(-turns).map(({ user, speech }) =>
+    ({ user: redact(user, cfg), speech: redact(speech, cfg) })) }
+}
 
 function summary(old, input, screen, date) {
   const lines = old.split('\n').filter(Boolean)
@@ -23,23 +29,25 @@ function summary(old, input, screen, date) {
 }
 
 class Memory {
-  constructor(dir, turns) {
+  constructor(dir, turns, cfg = {}) {
+    this.cfg = cfg
     this.file = path.join(dir, 'memory.json')
     this.turns = turns
     this.data = { summary: '', history: [] }
     this.readonly = false
-    if (!fs.existsSync(this.file)) return
+    if (cfg.private || !fs.existsSync(this.file)) return
     try {
       const { summary, history } = JSON.parse(fs.readFileSync(this.file, 'utf8'))
       if (typeof summary !== 'string' || !Array.isArray(history) ||
           !history.every(h => typeof h?.user === 'string' && typeof h.speech === 'string')) throw Error()
-      this.data = { summary, history: history.slice(-turns) }
+      this.data = filtered(summary, history, cfg, turns)
     } catch { this.readonly = true }
   }
   save(summary, history = this.data.history) {
+    if (this.cfg.private) throw new Notice('无痕模式下不访问记忆')
     if (this.readonly) throw new Notice('记忆文件无法读取，已保护原文件，请检查 data/memory.json')
     if (typeof summary !== 'string' || summary.length > 6000) throw new Notice('记忆摘要最多 6000 字')
-    const next = { summary, history }
+    const next = filtered(summary, history, this.cfg, this.turns)
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
       fs.writeFileSync(this.file + '.tmp', JSON.stringify(next, null, 2), { mode: 0o600 })
@@ -48,6 +56,8 @@ class Memory {
     } catch { throw new Notice('无法写入本地记忆，请检查目录权限和剩余空间') }
   }
   remember(user, speech, screen) {
+    if (this.cfg.private || screen) return
+    user = redact(user, this.cfg)
     const date = new Date().toLocaleDateString('sv-SE')
     this.save(summary(this.data.summary, user, screen, date),
       [...this.data.history, { user, speech }].slice(-this.turns))

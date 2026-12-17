@@ -14,7 +14,8 @@ function run(file, args, input, timeout, signal) {
   })
 }
 
-async function transcribe(cfg, buffer, warn) {
+async function transcribe(cfg, buffer, warn, signal) {
+  signal?.throwIfAborted()
   const api = cfg.stt
   if (api.provider === 'off') throw new Notice('语音输入已关闭')
   if (!(buffer instanceof Uint8Array) || !buffer.length || buffer.length > 8 * 1024 * 1024)
@@ -25,11 +26,11 @@ async function transcribe(cfg, buffer, warn) {
       form.set('file', new Blob([buffer], { type: 'audio/wav' }), 'voice.wav')
       form.set('model', api.model)
       form.set('language', api.language)
-      const data = await request(api, '/audio/transcriptions', form, cfg.timeout, res => res.json())
+      const data = await request(api, '/audio/transcriptions', form, cfg.timeout, res => res.json(), signal)
       if (typeof data.text !== 'string' || !data.text.trim()) throw new Notice('没听清，请再说一遍')
       return data.text.trim()
     } catch (e) {
-      if (!api.dir) throw e
+      if (signal?.aborted || !api.dir) throw e
       warn(e)
     }
   }
@@ -38,7 +39,7 @@ async function transcribe(cfg, buffer, warn) {
   let result
   try {
     result = await run(api.python, [path.join(__dirname, 'whisper.py'), api.dir, api.language],
-      buffer, Math.max(120000, cfg.timeout))
+      buffer, Math.max(120000, cfg.timeout), signal)
   } catch { throw new Notice('本地识别失败，请检查 Python、faster-whisper 和模型文件') }
   const text = result.toString('utf8').trim()
   if (!text) throw new Notice('没听清，请再说一遍')

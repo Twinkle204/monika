@@ -2,10 +2,7 @@
 const { win, run } = require('./voice.cjs')
 const { request, object, Notice } = require('./api.cjs')
 
-function redact(text) {
-  return text.replace(/(?:密码|口令|验证码|身份证|住址|姓名|电话|密钥|password|token|api[ _-]?key|authorization|secret)[^\n]*/gi, '［隐私］')
-    .replace(/[\w.+-]+@[\w.-]+|\d[\d -]{5,}\d|(?:sk-|Bearer )[\w.-]+/gi, '［隐私］')
-}
+const { redact } = require('./privacy.cjs')
 
 async function capture(cfg, signal) {
   try {
@@ -30,7 +27,7 @@ async function describe(cfg, jpg, signal) {
   }, cfg.timeout, res => res.json(), signal)
   const r = object(data.choices?.[0]?.message?.content)
   if (r.clear !== true || typeof r.scene !== 'string' || !r.scene.trim()) throw new Notice('我这边没看清')
-  return { scene: redact(r.scene.slice(0, 600)), ocr: typeof r.ocr === 'string' ? redact(r.ocr.slice(0, 2000)) : '' }
+  return { scene: redact(r.scene, cfg).slice(0, 600), ocr: typeof r.ocr === 'string' ? redact(r.ocr, cfg).slice(0, 2000) : '' }
 }
 
 class Watcher {
@@ -42,20 +39,28 @@ class Watcher {
     this.enabled = false
     this.scene = null
   }
-  set(enabled) {
+  set(enabled, once = false) {
     clearInterval(this.timer)
+    clearTimeout(this.expiry)
     this.task?.abort()
     this.task = null
     this.scene = null
     this.enabled = enabled && !this.cfg.vision.issue
+    this.once = this.enabled && once
     this.change(enabled && !this.enabled ? new Notice(this.cfg.vision.issue) : null)
     if (this.enabled) {
-      this.timer = setInterval(() => this.tick(), this.cfg.interval)
+      if (!this.once) this.timer = setInterval(() => this.tick(), this.cfg.interval)
       this.tick()
     }
   }
   current() {
-    return this.enabled && Date.now() - this.timestamp < this.cfg.interval * 2 ? this.scene : null
+    return this.enabled && Date.now() - this.timestamp < (this.once ? 30000 : this.cfg.interval * 2) ? this.scene : null
+  }
+  take(screenQuestion) {
+    if (!this.once && !screenQuestion) return null
+    const scene = this.current()
+    if (this.once) this.set(false)
+    return scene
   }
   async tick() {
     if (!this.enabled || this.task) return
@@ -67,12 +72,14 @@ class Watcher {
       const timestamp = Date.now()
       const scene = await this.vision(this.cfg, jpg, signal)
       if (signal.aborted) return
-      this.timestamp = timestamp
+      this.timestamp = this.once ? Date.now() : timestamp
       this.scene = scene
+      if (this.once) this.expiry = setTimeout(() => this.set(false), 30000)
       this.change(null)
     } catch (error) {
       if (signal.aborted) return
       this.scene = null
+      if (this.once) this.enabled = this.once = false
       this.change(error)
     } finally {
       if (this.task === task) this.task = null

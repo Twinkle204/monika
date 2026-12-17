@@ -41,7 +41,9 @@ partial class Desktop {
     double intensity=.5, lastFrame, lastMove, voiceStart;
     double[] levels;
     Point lastPoint;
-    bool follow=true;
+    bool follow=true, singleView, waitingView;
+    int interval;
+    bool CanStart() { return ready && !busy && mic==null && !waitingView && !saving; }
 
     static void Log(string message) {
         try {
@@ -127,8 +129,11 @@ partial class Desktop {
         if (SystemParameters.ClientAreaAnimation) motion.Start();
         hintTimer.Tick += delegate { hintTimer.Stop(); P<Border>("Hint").Visibility = Visibility.Collapsed; };
         Pose("neutral", .5);
+        figureHeight=P<Canvas>("Figure").Height;
+        InitializeSettings();
         Bind();
         pet.Show();
+        if(!smoke) RestoreView();
         CreateTray();
         StartServices();
     }
@@ -149,6 +154,7 @@ partial class Desktop {
                         }
                         try {
                             var line = (Map)Json.DeserializeObject(data);
+                            if(line.ContainsKey("id") && Convert.ToInt32(line["id"])!=turnId) return;
                             Receive((string)line["event"], line["value"]);
                         } catch (Exception e) {
                             if (smoke) Fail(e);
@@ -162,43 +168,69 @@ partial class Desktop {
     }
     void Send(string action, object value = null) {
         if (closing || commands == null) return;
-        try { commands.WriteLine(Json.Serialize(new { action, value })); }
-        catch (IOException) { Notice("服务连接中断，请重启莫妮卡。"); }
+        try { commands.WriteLine(Json.Serialize(new { action, value, id=turnId })); }
+        catch (IOException) {
+            if(saving) Saved("服务连接中断，设置未保存。");
+            Notice("服务连接中断，请重启莫妮卡。");
+        }
     }
 
     void Receive(string kind, object value) {
         var v = value as Map;
         switch (kind) {
+            case "tested":
+                S<Button>("TestConnection").IsEnabled=true;
+                if(S<ListBox>("Categories").SelectedIndex==1 && !saving)
+                    Feedback((string)value==""?"连接正常，已收到模型回复。":(string)value,(string)value!="");
+                break;
             case "model":
                 try {
                     UseModel(Json.ConvertToType<Puppet.Model>(value));
                 } catch(Exception e) { StaticPortrait(e); }
                 break;
+            case "settingsError":
+                Saved((string)value);
+                break;
             case "init":
-                ready = true;
-                local = (bool)v["local"];
-                summary = (string)v["summary"];
-                muted = (bool)v["muted"];
-                micIssue = (string)v["micIssue"];
-                C<Button>("Mute").IsEnabled = !(bool)v["ttsOff"];
-                var notices = Array.ConvertAll((object[])v["notices"], n => (string)n);
-                C<TextBlock>("Config").Text = notices.Length == 0 ? "服务配置已填写，连接状态以实际请求为准。" : string.Join("\n", notices);
-                History((object[])v["history"], (string)v["name"]);
-                if (notices.Length > 0) {
-                    Banner(local ? "当前为本地陪伴 · 点击查看缺少的配置" : "部分服务未配置 · 点击查看");
-                    Hint("点击我聊天 · 可在设置中查看配置");
+            case "configured":
+                bool initial=kind=="init";
+                bool changed=privateMode!=(bool)v["private"];
+                ready=true;
+                fields=(Map)v["fields"];
+                privateMode=(bool)v["private"];
+                interval=(int)v["interval"];
+                local=(bool)v["local"];
+                summary=(string)v["summary"];
+                micIssue=(string)v["micIssue"];
+                ttsOff=(bool)v["ttsOff"];
+                C<Button>("Mute").IsEnabled=!ttsOff;
+                var notices=Array.ConvertAll((object[])v["notices"],n=>(string)n);
+                S<TextBlock>("Config").Text=notices.Length==0?"服务配置已填写，连接状态以实际请求为准。":string.Join("\n",notices);
+                if(initial || changed) {
+                    History((object[])v["history"],(string)v["name"]);
+                    C<TextBox>("Input").Clear();
+                    Pose("neutral",.5);
                 }
-                BindKeys((string)v["ptt"], (string)v["stop"]);
+                if(!initial) {
+                    turnId++;
+                    StopVoice();
+                    Saved(null);
+                }
+                Banner(local?"当前使用本地简短回复 · 点击配置对话模型":"");
+                BindKeys((string)v["ptt"],(string)v["stop"]);
+                Send("mute", muted);
                 Status("");
-                Send("ready");
-                if (smoke) RunChecks();
+                if(initial && smoke) RunChecks();
                 break;
             case "watch":
-                watching = (bool)v["enabled"];
+                watching=(bool)v["enabled"];
+                singleView=(bool)v["once"];
+                waitingView=singleView && !(bool)v["prepared"];
                 Status(activity);
-                var error = (string)v["error"];
-                if (error != "") Notice(error);
-                else if (C<TextBlock>("NoticeText").Text.StartsWith("看屏幕")) Banner("");
+                var error=(string)v["error"];
+                if(error!="") Notice(error);
+                else if(C<TextBlock>("NoticeText").Text.StartsWith("看屏幕")) Banner("");
+                if(singleView && !waitingView) Hint("已看一次 · 30 秒内提问有效");
                 break;
             case "question":
                 if (C<TextBlock>("NoticeText").Text.StartsWith("对话 ·")) Banner("");
@@ -219,7 +251,10 @@ partial class Desktop {
                 C<ScrollViewer>("Scroll").ScrollToEnd();
                 break;
             case "idle": busy = false; Status(""); break;
-            case "memory": summary = (string)value; break;
+            case "memory":
+                if(settings.IsVisible && S<TextBox>("Notes").Text==summary) S<TextBox>("Notes").Text=(string)value;
+                summary = (string)value;
+                break;
             case "audio":
                 if (!muted && !ignoreAudio) Play(Convert.FromBase64String((string)value));
                 break;
@@ -227,11 +262,14 @@ partial class Desktop {
                 summary = (string)value;
                 if (kind == "clear") {
                     StopVoice();
-                    C<TextBox>("Notes").Clear();
+                    S<TextBox>("Notes").Clear();
                     History(new object[0], "");
                     Pose("neutral", .5);
                 }
-                Edit(false);
+                S<TextBox>("Notes").Text=summary;
+                erase=false;
+                S<Button>("Erase").Content="清空全部记忆";
+                Feedback(kind=="clear"?"本地记忆已清空。":"记忆摘要已保存。",false);
                 break;
             case "notice": Notice((string)value); break;
         }
@@ -368,23 +406,26 @@ partial class Desktop {
     void Notice(string text) {
         Banner(text);
         if (!chat.IsVisible) Hint(text);
-        if (C<Border>("Editor").IsVisible) C<TextBlock>("Feedback").Text = text;
+        if (settings.IsVisible) Feedback(text,true);
     }
     void Status(string text) {
         activity = text;
-        C<TextBlock>("Presence").Text = text != "" ? text : !ready ? "服务未就绪" : local ? "本地陪伴" : "陪伴中";
-        P<TextBlock>("PetState").Text = watching ? "正在看屏幕" : text == "" ? "陪伴中" : text;
-        P<System.Windows.Shapes.Ellipse>("Dot").Fill = Ink(watching ? "#169472" : "#8BA0AB");
-        C<Button>("Watch").Content = watching ? "正在看屏幕" : "看屏幕";
-        C<Button>("Watch").Background = Ink(watching ? "#D7EEE2" : "#EDECE5");
-        C<Button>("Watch").ToolTip = watching ? "暂停并清除画面摘要" : "开启后，鼠标所在显示器的截图会发送至视觉接口";
-        C<Button>("Mute").Content = muted ? "朗读关" : "朗读开";
-        C<Button>("Send").IsEnabled = ready && !busy && mic == null;
-        C<Button>("Mic").IsEnabled = ready && !busy;
+        string mode=local?"本地文字":"陪伴中";
+        C<TextBlock>("Presence").Text=(privateMode?"无痕 · ":"")+(text!=""?text:!ready?"正在准备":mode);
+        string watchText=singleView?(waitingView?"正在查看":"已看一次"):"持续观察";
+        P<TextBlock>("PetState").Text=watching?watchText:text!=""?text:privateMode?"无痕中":"陪伴中";
+        P<System.Windows.Shapes.Ellipse>("Dot").Fill=Ink(watching?"#169472":"#8BA0AB");
+        C<Button>("Watch").Content=watching?(singleView?"取消单次":"暂停观察"):"看屏幕";
+        C<Button>("Watch").Background=Ink(watching?"#D7EEE2":"#EDECE5");
+        C<Button>("Watch").ToolTip=watching?"暂停并清除画面摘要":"选择看一次或连续观察，截图会发给视觉服务";
+        C<Button>("Watch").IsEnabled=watching || CanStart();
+        C<Button>("Mute").Content=muted || ttsOff?"朗读关":"朗读开";
+        C<Button>("Send").IsEnabled=CanStart();
+        C<Button>("Mic").IsEnabled=CanStart() || mic!=null;
         C<Button>("Mic").Background = Ink(mic == null ? "#F1F2EB" : "#F5CEBE");
         if (tray != null) {
-            tray.Text = "莫妮卡 · " + (watching ? "正在看屏幕" : "屏幕已暂停");
-            watchItem.Text = watching ? "暂停看屏幕" : "继续看屏幕";
+            tray.Text = "莫妮卡 · " + (watching ? watchText : "屏幕已暂停");
+            watchItem.Text = watching ? "停止屏幕分享" : "屏幕分享…";
         }
     }
 }

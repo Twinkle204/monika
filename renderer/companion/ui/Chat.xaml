@@ -35,7 +35,7 @@
    <Border Background="#FFFEF9" BorderBrush="#EBE4D6" BorderThickness="0,0,0,1" CornerRadius="22,22,0,0" Padding="19,12,13,12">
     <DockPanel>
      <Button Name="Close" DockPanel.Dock="Right" Content="×" FontSize="23" ToolTip="收起聊天"/>
-     <Button Name="Settings" DockPanel.Dock="Right" Content="记忆与设置" FontSize="13" ToolTip="查看、编辑和清空记忆"/>
+     <Button Name="Settings" DockPanel.Dock="Right" Content="设置" FontSize="13" ToolTip="打开设置中心与记忆管理"/>
      <Grid Name="Header" Background="Transparent">
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
        <Ellipse Name="Avatar" Width="47" Height="47" Stroke="#D5B675" StrokeThickness="1.5"/>
@@ -66,7 +66,7 @@
      </DockPanel>
     </Border>
     <DockPanel DockPanel.Dock="Bottom" Margin="0,7,0,7">
-     <Button Name="Watch" Content="看屏幕" Background="#EDECE5" FontSize="12" ToolTip="开启后，当前显示器的截图会发给视觉接口"/>
+     <Button Name="Watch" Content="看屏幕" Background="#EDECE5" FontSize="12" ToolTip="选择查看一次或连续观察"/>
      <Button Name="Mute" Content="朗读开" FontSize="12"/>
      <Button Name="Stop" Content="打断" FontSize="12" Padding="6"/>
      <TextBlock Name="Shortcut" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="#657B84"/>
@@ -78,25 +78,6 @@
      <StackPanel Name="Thread" Margin="1,9,3,2"/>
     </ScrollViewer>
    </DockPanel>
-   <Border Name="Editor" Grid.Row="1" CornerRadius="0,0,22,22" Visibility="Collapsed" Background="#FCFAF4">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20,16,20,12">
-     <StackPanel>
-      <TextBlock FontWeight="Bold">长期记忆</TextBlock>
-      <TextBlock FontSize="12" Foreground="#617582" Margin="0,5,0,8" TextWrapping="Wrap">称呼可单独写一行「称呼：小林」。修改摘要会保留最近对话。</TextBlock>
-      <Border BorderBrush="#D5D8D0" BorderThickness="1" CornerRadius="10" Background="White" Padding="8">
-       <TextBox Name="Notes" Height="123" MaxLength="6000" AutomationProperties.Name="长期记忆摘要"/>
-      </Border>
-      <DockPanel Margin="0,9">
-       <Button Name="Erase" Foreground="#A1453E" Content="清空全部记忆"/>
-       <Button Name="Save" Background="#27596B" Foreground="White" Content="保存修改" HorizontalAlignment="Right" Padding="16,8"/>
-      </DockPanel>
-      <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="#A1453E" FontSize="12"/>
-      <TextBlock FontWeight="Bold" Margin="0,11,0,6">服务配置</TextBlock>
-      <TextBlock Name="Config" TextWrapping="Wrap" Foreground="#526873" FontSize="12" LineHeight="19"/>
-      <TextBlock TextWrapping="Wrap" Foreground="#526873" FontSize="12" LineHeight="19" Margin="0,9,0,0">修改根目录 .env 后从托盘退出并重启。看屏幕时会将鼠标所在显示器的截图发送到视觉接口，识别结果随提问发送到对话接口。处理私密内容前请暂停。</TextBlock>
-     </StackPanel>
-    </ScrollViewer>
-   </Border>
   </Grid>
  </Border>
 </Window>

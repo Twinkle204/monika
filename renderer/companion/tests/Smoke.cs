@@ -89,6 +89,53 @@ partial class Desktop {
         }
         motion.Start();
     }
+    async Task CheckSettings() {
+        Edit(true);
+        await Task.Delay(200);
+        if(!settings.IsVisible) throw new Exception("settings");
+        for(int i=0;i<pages.Length;i++) {
+            S<ListBox>("Categories").SelectedIndex=i;
+            Shot(settings,i==0?"settings":"settings-"+i);
+        }
+        S<ListBox>("Categories").SelectedIndex=1;
+        S<Button>("TestConnection").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(()=>S<Button>("TestConnection").IsEnabled && S<TextBlock>("Feedback").Text.Contains("LLM"),"unconfigured connection test");
+        S<ListBox>("Categories").SelectedIndex=0;
+        S<TextBox>("STOP_KEY").Text="F8";
+        ApplySettings();
+        await Until(()=>!saving,"settings validation");
+        if(!S<TextBlock>("Feedback").Text.Contains("快捷键")) throw new Exception("key validation");
+        S<TextBox>("STOP_KEY").Text="F9";
+        S<CheckBox>("PRIVATE_MODE").IsChecked=true;
+        S<Slider>("PetSize").Value=125;
+        S<Slider>("PetOpacity").Value=85;
+        S<CheckBox>("Follow").IsChecked=false;
+        ApplySettings();
+        await Until(()=>!saving && privateMode,"private mode");
+        if(summary.Length!=0 || S<TextBox>("Notes").IsEnabled) throw new Exception("private memory");
+        double oldLeft=pet.Left;
+        muted=true;
+        if(!StoreView()) throw new Exception("view save");
+        muted=false; follow=true; pet.Left+=20; ResizePet(1); pet.Opacity=1;
+        RestoreView();
+        if(!muted || follow || Math.Abs(pet.Left-oldLeft)>1 || scaleFactor!=1.25 || pet.Opacity!=.85)
+            throw new Exception("view restore");
+        muted=false;
+        S<CheckBox>("PRIVATE_MODE").IsChecked=false;
+        S<Slider>("PetSize").Value=100;
+        S<Slider>("PetOpacity").Value=100;
+        S<CheckBox>("Follow").IsChecked=true;
+        ApplySettings();
+        await Until(()=>!saving && !privateMode,"normal mode");
+        if(!summary.Contains("今天好累")) throw new Exception("normal memory");
+        Edit(false);
+        busy=true;
+        Receive("question","临时测试");
+        int id=turnId;
+        Interrupt();
+        if(busy || !CanStart() || pending!=null || id==turnId) throw new Exception("interrupt");
+    }
+
     async void RunChecks() {
         try {
             Directory.CreateDirectory(Verification);
@@ -97,8 +144,7 @@ partial class Desktop {
             if (pet.IsVisible) throw new Exception("hide");
             visibilityItem.PerformClick();
             OpenChat();
-            await Task.Delay(300);
-            if (!chat.IsVisible || !pet.IsVisible || !pet.Topmost || !pet.AllowsTransparency) throw new Exception("window flags");
+            await Until(()=>chat.IsVisible && pet.IsVisible && pet.Topmost && pet.AllowsTransparency,"window flags");
             int policy = await Task.Run(() => ScreenCheck(""));
             int blocked = await Task.Run(() => ScreenCheck(".exe"));
             if (blocked != 3) throw new Exception("privacy check: " + policy + " / " + blocked);
@@ -127,17 +173,19 @@ partial class Desktop {
             if(mouth==null || !Array.Exists(mouth,x=>x>.2)) throw new Exception("TTS envelope");
             using (var buffer = new MemoryStream(testWav))
             using (var audio = new System.Media.SoundPlayer(buffer)) audio.Load();
-            Edit(true);
-            Shot(chat, "settings");
+            await CheckSettings();
             Send("save", "称呼：小林");
             await Until(() => summary == "称呼：小林", "save");
             Send("clear");
             await Until(() => summary == "", "clear");
-            Send("watch", true);
+            Send("watch","once");
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured vision");
+            Banner("");
+            Send("watch",true);
+            await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
                 (HasModel ? "PASS: Live2D, gaze, turn, hair, blink, " : "PASS: no model, ") +
-                "seven poses, speech envelope, desktop, tray, chat, memory, privacy deny, TTS " + testWav.Length +
+                "settings, private mode, restore, interrupt, seven poses, speech envelope, desktop, tray, chat, memory, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();
         } catch (Exception e) { Fail(e); }
