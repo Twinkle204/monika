@@ -19,6 +19,8 @@ partial class Desktop {
     bool keysInitialized;
     bool ignoreAudio, keyHeld;
     SoundPlayer player;
+    readonly System.Collections.Generic.Queue<byte[]> voiceQueue = new System.Collections.Generic.Queue<byte[]>();
+    bool WaitingVoice { get { return activity=="正在加载语音…" || activity=="正在合成语音…"; } }
     Microphone mic;
     DateTime started;
     readonly DispatcherTimer poll = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(25) };
@@ -35,7 +37,7 @@ partial class Desktop {
         for(int i=0;i<keys.Length;i++) {
             string key=keys[i];
             var item=new MenuItem { Header=labels[i] };
-            item.Click+=delegate { Pose(key,1); };
+            item.Click+=delegate { TimedPose(key,1,8); };
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
@@ -124,8 +126,11 @@ partial class Desktop {
         EndMic(true);
         StopVoice();
         Send("stop");
-        if(pending!=null) {pending.Text="已打断";pending=null;}
-        if(busy) Pose("neutral",.5);
+        if(pending!=null) {
+            if(activity!="正在补译日文…") pending.Text="已打断";
+            pending=null;
+        }
+        if(busy && !fadeClock.IsEnabled) Pose("neutral",.5);
         busy=false;
         Status("");
     }
@@ -272,22 +277,38 @@ partial class Desktop {
     void StopVoice() {
         greetingVoice=false;
         ignoreAudio = true;
-        if (player != null) { player.Stop(); player = null; }
+        voiceQueue.Clear();
+        if (player != null) { if(!smoke) player.Stop(); player = null; }
         levels=null;
-        if (activity == "朗读中") Status("");
+        if (activity == "朗读中" || WaitingVoice) Status("");
     }
     async void Play(byte[] wav) {
-        if (smoke) { testWav = wav; return; }
-        using (var stream = new MemoryStream(wav))
-        using (var voice = new SoundPlayer(stream)) {
-            player = voice;
-            levels=Motion.Envelope(wav);
-            voiceStart=clock.Elapsed.TotalSeconds;
-            Status("朗读中");
-            try { await Task.Run(() => { if(player==voice) voice.PlaySync(); }); }
-            catch { if(player==voice) { Log("播放失败"); Notice("播放失败，请检查扬声器与 WAV 音频格式。"); } }
-            finally { if (player == voice) { player = null; greetingVoice=false; levels=null; Status(""); } }
+        voiceQueue.Enqueue(wav);
+        if(player!=null) return;
+        while(voiceQueue.Count>0) {
+            var part=voiceQueue.Dequeue();
+            using (var stream = new MemoryStream(part))
+            using (var voice = new SoundPlayer(stream)) {
+                player=voice;
+                levels=Motion.Envelope(part);
+                voiceStart=clock.Elapsed.TotalSeconds;
+                Status("朗读中");
+                try {
+                    if(smoke) { testWav=part; await Task.Yield(); }
+                    else await Task.Run(() => { if(player==voice) voice.PlaySync(); });
+                } catch {
+                    if(player!=voice) return;
+                    voiceQueue.Clear();
+                    Log("播放失败");
+                    Notice("播放失败，请检查扬声器与 WAV 音频格式。");
+                }
+                if(player!=voice) return;
+                player=null;
+            }
         }
+        greetingVoice=false;
+        levels=null;
+        Status("");
     }
     void Dispose() {
         closing = true;
@@ -298,7 +319,7 @@ partial class Desktop {
         }
         motion.Stop(); hintTimer.Stop(); poll.Stop();
         if (mic != null) mic.Dispose();
-        if (player != null) player.Stop();
+        StopVoice();
         if (hwnd != IntPtr.Zero) { UnregisterHotKey(hwnd, 1); UnregisterHotKey(hwnd, 2); }
         if (tray != null) { tray.Visible = false; tray.Icon.Dispose(); tray.Dispose(); }
         if (commands != null) {

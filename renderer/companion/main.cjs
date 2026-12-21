@@ -9,6 +9,7 @@ const { Settings } = require('./services/settings.cjs')
 const { Notice, report } = require('./services/api.cjs')
 const { Memory, protectedFile } = require('./services/memory.cjs')
 const { Conversation } = require('./services/conversation.cjs')
+const japanese = require('./services/japanese.cjs')
 const { Initiative } = require('./services/initiative.cjs')
 const { testConnection } = require('./services/dialogue.cjs')
 const { Watcher } = require('./services/screen.cjs')
@@ -43,6 +44,7 @@ function cancelTest() {
 function configure(initial) {
   company?.reset()
   cfg = config(settings.env)
+  if (cfg.tts.provider !== 'monika') japanese.close()
   if (cfg.private) cfg.name = ''
   memory = new Memory(dir, cfg.turns, cfg)
   company = new Initiative(dir, cfg, memory, send)
@@ -55,7 +57,7 @@ function configure(initial) {
     })
   })
   send(initial ? 'init' : 'configured', {
-    ...memory.data, name: memory.name(cfg.name), notices: cfg.notices, local: !!cfg.llm.issue,
+    ...memory.data, relationship: memory.relationship, name: memory.name(cfg.name), notices: cfg.notices, local: !!cfg.llm.issue,
     memoryError: memory.readonly ? protectedFile : '', legacy: !!memory.legacy,
     fields: settings.form(), private: cfg.private, interval: cfg.interval / 1000,
     ptt: cfg.ptt, stop: cfg.stop, ttsOff: cfg.tts.provider === 'off',
@@ -87,7 +89,10 @@ async function dispatch(message) {
     case 'silence':
       company.reset(false)
       return conversation.silence()
-    case 'cancelTest': return cancelTest()
+    case 'cancelTest':
+      if (conversation.speaking?.preview) conversation.silence()
+      if (cfg.tts.provider !== 'monika') japanese.close()
+      return cancelTest()
     case 'testConnection': {
       if (probe) return
       const attempt = probe = new AbortController()
@@ -101,8 +106,17 @@ async function dispatch(message) {
     }
     case 'mute':
       conversation.muted = !!value
-      if (value) { conversation.silence(); company.reset(false) }
+      if (value) { conversation.silence(); company.reset(false); japanese.close() }
+      else if (cfg.tts.provider === 'monika') japanese.warm()
       return
+    case 'previewVoice': {
+      if (conversation.muted || conversation.active || !['daily','bright'].includes(value)) return
+      company.reset(false)
+      conversation.silence()
+      const preview = { ...cfg, tts: { provider: 'monika' }, emotion: { voice: true } }
+      return conversation.speak(preview, { speech: '欢迎回来。今天过得怎么样？', speech_ja: 'おかえりなさい。今日はどうでしたか？',
+        emotion: value === 'bright' ? 'happy' : 'neutral', intensity: .8 }, message.id, 'previewAudio')
+    }
     case 'watch':
       company.reset()
       return watcher.set(value === true || value === 'once', value === 'once')
@@ -116,6 +130,7 @@ async function dispatch(message) {
       configure(false)
       return
     case 'clear':
+    case 'resetBond':
     case 'clearHistory':
     case 'remove':
     case 'save':
@@ -123,7 +138,8 @@ async function dispatch(message) {
       memory.manage(action, value)
       company.reset()
       conversation.stop()
-      send('managed', { action, ...memory.data, name: memory.name(cfg.name), resetChat: action !== 'save' || !!value.id })
+      send('managed', { action, ...memory.data, relationship: memory.relationship, name: memory.name(cfg.name),
+        resetChat: action !== 'resetBond' && (action !== 'save' || !!value.id) })
       return
     case 'send':
     case 'recording': {
@@ -145,6 +161,7 @@ desktop.on('close', code => {
   company?.reset()
   probe?.abort()
   conversation.stop()
+  japanese.close()
   watcher.set(false)
   if (smoke) {
     const result = path.join(root, '.tmp/verification/result.txt')

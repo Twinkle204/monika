@@ -13,6 +13,8 @@ sealed class Motion {
     readonly Spring left = new Spring(), right = new Spring(), ends = new Spring();
     readonly Random random = new Random(37);
     double time, nextBlink=2.6, turn, roll, pitch, baseSwing, endSwing, curl;
+    double gestureStart=-1;
+    string previousMood="neutral";
     public double GazeX, GazeY, Breath, Open=1, Mouth, Happy, Shy, Worried, Sad, Shock, Thinking;
     public double Blush { get { return Shy + .24 * Happy; } }
     static double Limit(double n) { return Math.Max(-1, Math.Min(n, 1)); }
@@ -23,6 +25,11 @@ sealed class Motion {
         dt = Math.Min(.1, Math.Max(0,dt));
         time += dt;
         double a = 1 - Math.Exp(-dt*7), target = Math.Sqrt(Unit(strength));
+        if(mood!=previousMood) { previousMood=mood; gestureStart=time; }
+        // One gentle nod on a change of expression. Keep the existing head and hair springs.
+        double progress=Unit((time-gestureStart)/.75);
+        double gesture=Math.Pow(Math.Sin(progress*Math.PI),2)*target*
+            (mood=="worried" || mood=="sad" ? .34 : mood=="happy" ? .23 : mood=="shy" ? .28 : 0);
         Happy += ((mood=="happy" ? target : 0)-Happy)*a;
         Shy += ((mood=="shy" ? target : 0)-Shy)*a;
         Worried += ((mood=="worried" ? target : 0)-Worried)*a;
@@ -47,7 +54,7 @@ sealed class Motion {
         for(int i=0;i<steps;i++) {
             double h=dt/steps;
             head.Move(tx+.032*sway, 9, .90, h);
-            nod.Move(ty+.27*Sad+.16*Shy-.26*Shock-.12*Happy+.06*sway, 10, .82, h);
+            nod.Move(ty+.27*Sad+.16*Shy-.26*Shock-.12*Happy+.06*sway+gesture, 10, .82, h);
             double drive = head.x + 3.2*roll + .19*nod.x;
             left.Move(drive+.08*sway, 7.6, .41, h);
             right.Move(drive-.08*sway, 8.5, .42, h);

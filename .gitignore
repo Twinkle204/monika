@@ -21,6 +21,7 @@
 !/renderer/companion/services/requirements.txt
 !/renderer/companion/services/speak.ps1
 !/renderer/companion/services/whisper.py
+!/renderer/companion/services/japanese.py
 /renderer/companion/tests/*
 !/renderer/companion/tests/*.test.cjs
 !/renderer/companion/tests/Smoke.cs

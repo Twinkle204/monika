@@ -2,13 +2,13 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { config, proactiveDefaults, proactiveConfig } = require('./config.cjs')
+const { config, proactiveDefaults, proactiveConfig, emotionDefaults, emotionConfig } = require('./config.cjs')
 const { Notice } = require('./api.cjs')
 
 const services = ['LLM', 'VISION', 'STT', 'TTS']
 const defaults = {
-  ...proactiveDefaults,
-  USER_NAME: '', RECENT_TURNS: '10', API_TIMEOUT_SECONDS: '45', PRIVATE_MODE: 'false',
+  ...proactiveDefaults, ...emotionDefaults,
+  USER_NAME: '', RECENT_TURNS: '10', API_TIMEOUT_SECONDS: '45', PRIVATE_MODE: 'false', AUTO_TRANSLATE_JA: 'true',
   PTT_KEY: 'F8', STOP_KEY: 'F9', SCREEN_INTERVAL_SECONDS: '10', SCREEN_EXCLUDE: config({}).exclude,
   STT_PROVIDER: 'api', STT_LANGUAGE: 'zh', WHISPER_MODEL_DIR: '',
   TTS_PROVIDER: 'system', TTS_VOICE: '', TTS_RATE: '1', TTS_PITCH: '1'
@@ -41,6 +41,7 @@ function crypt(values, encrypt) {
 
 function validate(env) {
   try { proactiveConfig(env) } catch (e) { throw new Notice(e.message) }
+  try { emotionConfig(env) } catch (e) { throw new Notice(e.message) }
   function range(key, name, min, max, integer = true) {
     const n = Number(env[key])
     if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n)))
@@ -51,9 +52,10 @@ function validate(env) {
   range('SCREEN_INTERVAL_SECONDS', '观察间隔秒数', 3, 3600)
   range('TTS_RATE', '语速', .5, 2, false)
   range('TTS_PITCH', '音调', .5, 2, false)
-  if (!['system', 'api', 'off'].includes(env.TTS_PROVIDER) || !['api', 'local', 'off'].includes(env.STT_PROVIDER))
+  if (!['system', 'monika', 'api', 'off'].includes(env.TTS_PROVIDER) || !['api', 'local', 'off'].includes(env.STT_PROVIDER))
     throw new Notice('请选择有效的语音服务')
   if (!['false', 'true'].includes(env.PRIVATE_MODE)) throw new Notice('请选择有效的隐私模式')
+  if (!['false', 'true'].includes(env.AUTO_TRANSLATE_JA)) throw new Notice('请选择有效的日文补译选项')
   if (env.PTT_KEY === env.STOP_KEY || ![env.PTT_KEY, env.STOP_KEY].every(k => /^F([1-9]|1\d|2[0-4])$/.test(k)))
     throw new Notice('请使用两个不同的快捷键，范围为 F1 至 F24')
   for (const s of services) {

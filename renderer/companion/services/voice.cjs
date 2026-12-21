@@ -3,6 +3,8 @@ const { execFile } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { Notice, request } = require('./api.cjs')
+const { japanese } = require('./privacy.cjs')
+const local = require('./japanese.cjs')
 const win = path.resolve(__dirname, '../bin/monika-win.exe')
 
 function run(file, args, input, timeout, signal) {
@@ -56,9 +58,22 @@ function prosody(api, reply) {
   return { pitch, speed: clamp(api.rate * (1 + speed * reply.intensity) / pitch) }
 }
 
-async function synthesize(cfg, reply, signal) {
+async function synthesize(cfg, reply, signal, onPart) {
   const api = cfg.tts
-  const { pitch, speed } = prosody(api, reply)
+  if (api.provider === 'monika') {
+    const text = japanese(reply.speech_ja, cfg)
+    if (!text || reply.speech?.includes('［隐私］')) throw new Notice('没有可安全朗读的日文，已保留中文')
+    const voice = local.style(cfg, reply)
+    const parts = onPart ? [...local.readings(text)] : [text]
+    for (const [index, part] of parts.entries()) {
+      signal?.throwIfAborted()
+      const wav = checkedWav(await local.render(part, voice, signal), 1)
+      signal?.throwIfAborted()
+      if (index === parts.length - 1) return wav
+      onPart(wav)
+    }
+  }
+  const { pitch, speed } = prosody(api, cfg.emotion?.voice === false ? { intensity: 0 } : reply)
   let bytes
   if (api.provider === 'api') {
     bytes = await request(api, '/audio/speech', {
@@ -76,6 +91,10 @@ async function synthesize(cfg, reply, signal) {
         '本机朗读失败，请检查 Windows 中文语音包或改用 TTS_PROVIDER=api')
     }
   }
+  return checkedWav(bytes, pitch)
+}
+
+function checkedWav(bytes, pitch) {
   if (!bytes?.length) throw new Notice('没有收到语音数据')
   const wav = Buffer.from(bytes)
   if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 16) !== 'WAVEfmt ' ||

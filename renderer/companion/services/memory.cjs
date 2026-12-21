@@ -3,7 +3,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 const { Notice } = require('./api.cjs')
-const { redact } = require('./privacy.cjs')
+const { redact, japanese } = require('./privacy.cjs')
+const { current, advance, stage } = require('./emotion.cjs')
+const { emotionConfig } = require('./config.cjs')
 const { extract, recall, preference, question, preferenceKey, singlePreference, followUp, taxi } = require('./recall.cjs')
 
 const today = () => new Date().toLocaleDateString('sv-SE')
@@ -86,8 +88,10 @@ function initialize(db, legacy, cfg, turns) {
 }
 
 class Memory {
-  constructor(dir, turns, cfg = {}) {
+  constructor(dir, turns, cfg = {}, now = Date.now) {
     this.cfg = cfg
+    this.emotion = cfg.emotion || emotionConfig({})
+    this.now = now
     this.file = path.join(dir, 'memory.sqlite')
     this.turns = turns
     this.data = { history: [], entries: [] }
@@ -98,11 +102,18 @@ class Memory {
       this.legacy = fs.existsSync(legacy)
       this.write(db => {
         const { user_version: version } = db.prepare('PRAGMA user_version').get()
-        if (version === 2) return
-        if (!version && !db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) initialize(db, legacy, cfg, turns)
-        else if (version === 1) upgrade(db, cfg)
-        else throw Error()
-        repairAlias(db, cfg)
+        if (version !== 2) {
+          if (!version && !db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) initialize(db, legacy, cfg, turns)
+          else if (version === 1) upgrade(db, cfg)
+          else throw Error()
+          repairAlias(db, cfg)
+        }
+        // Additive fields keep the v0.4 reader compatible with this database.
+        db.exec('CREATE TABLE IF NOT EXISTS bond (id INTEGER PRIMARY KEY CHECK(id=1), day TEXT, days INTEGER, count INTEGER, total INTEGER, emotion TEXT, intensity REAL, at INTEGER)')
+        const columns = db.prepare('PRAGMA table_info(turns)').all().map(c => c.name)
+        if (!columns.includes('bondDay')) db.exec('ALTER TABLE turns ADD COLUMN bondDay TEXT')
+        if (!columns.includes('speech_ja')) db.exec('ALTER TABLE turns ADD COLUMN speech_ja TEXT')
+        if (!columns.includes('greeting')) db.exec('ALTER TABLE turns ADD COLUMN greeting INTEGER NOT NULL DEFAULT 0')
       })
     } catch { this.readonly = true }
   }
@@ -117,11 +128,15 @@ class Memory {
       db.exec('PRAGMA secure_delete=ON; BEGIN IMMEDIATE')
       change(db)
       db.prepare('DELETE FROM turns WHERE id NOT IN (SELECT id FROM turns ORDER BY id DESC LIMIT ?)').run(this.turns)
-      const history = db.prepare('SELECT user,speech,local FROM turns ORDER BY id').all()
-        .map(h => ({ user: redact(h.user, this.cfg), speech: redact(h.speech, this.cfg), local: !!h.local }))
+      const history = db.prepare('SELECT user,speech,local,speech_ja,greeting FROM turns ORDER BY id').all()
+        .map(h => ({ user: redact(h.user, this.cfg), speech: redact(h.speech, this.cfg), local: !!h.local,
+          ...(h.speech_ja ? { speech_ja: japanese(h.speech_ja, this.cfg) } : {}),
+          ...(h.greeting ? { greeting: true } : {}) }))
       const entries = !reloadEntries ? this.data.entries : db.prepare("SELECT id,kind,text,day,source FROM entries ORDER BY kind='name' DESC, day DESC, id DESC").all()
         .filter(e => !e.text.includes('［隐私］') && e.text === redact(e.text, this.cfg))
+      const bond = db.prepare('SELECT * FROM bond').get()
       db.exec('COMMIT')
+      this.bond = bond
       this.data = { history, entries }
     } catch (e) {
       if (e instanceof Notice) throw e
@@ -133,15 +148,42 @@ class Memory {
     return this.lastPreference && followUp.test(text.trim()) ? '我不喜欢' + this.lastPreference + '了' : text
   }
 
-  remember(user, speech, screen) {
+  get feeling() {
+    return current(this.cfg.private ? null : this.bond, this.emotion.seconds, this.now())
+  }
+
+  get relationship() {
+    return { ...this.feeling, stage: !this.cfg.private && this.emotion.show ? stage(this.bond) : '' }
+  }
+
+  rememberGreeting({ speech, speech_ja }) {
+    if (this.cfg.private || this.readonly || redact(speech, this.cfg) !== speech || speech.includes('［隐私］')) return
+    this.write(db => {
+      db.prepare("INSERT INTO turns(user,speech,speech_ja,local,greeting) VALUES('',?,?,1,1)")
+        .run(speech, japanese(speech_ja, this.cfg) || null)
+    }, false)
+  }
+
+  remember(user, speech, screen, pose, speech_ja) {
     if (this.cfg.private || screen) { this.lastPreference = null; return }
     user = redact(user, this.cfg)
+    speech = redact(speech, this.cfg)
     const facts = extract(this.resolve(user))
     this.lastPreference = null
     // Avoid passing the same memory to a later, unrelated request through the assistant's reply.
     const local = facts.length > 0 || this.recall(user).length > 0
     this.write(db => {
-      db.prepare('INSERT INTO turns(user,speech,local) VALUES(?,?,?)').run(user, redact(speech, this.cfg), Number(local))
+      let day = null
+      if (pose && !user.includes('［隐私］') && !speech.includes('［隐私］') && /[\p{L}\p{N}]/u.test(user)) {
+        const now = this.now()
+        day = new Date(now).toLocaleDateString('sv-SE')
+        const recent = db.prepare('SELECT user FROM turns WHERE bondDay=?').all(day)
+        const next = advance(this.bond, recent, user, this.emotion.seconds ? pose : { emotion: 'neutral' }, now, day)
+        db.prepare('INSERT OR REPLACE INTO bond VALUES(1,?,?,?,?,?,?,?)')
+          .run(next.day, next.days, next.count, next.total, next.emotion, next.intensity, next.at)
+      }
+      const ja = user.includes('［隐私］') || speech.includes('［隐私］') ? '' : japanese(speech_ja, this.cfg)
+      db.prepare('INSERT INTO turns(user,speech,local,bondDay,speech_ja) VALUES(?,?,?,?,?)').run(user, speech, Number(local), day, ja || null)
       for (const { kind, text } of facts) insert(db, kind, text, today(), '对话')
     }, facts.length > 0)
     this.lastPreference = singlePreference(facts)
@@ -150,7 +192,8 @@ class Memory {
 
   manage(action, value = {}) {
     this.write(db => {
-      if (action === 'clear') return db.exec('DELETE FROM turns; DELETE FROM entries')
+      if (action === 'clear') return db.exec('DELETE FROM turns; DELETE FROM entries; DELETE FROM bond')
+      if (action === 'resetBond') return db.exec('DELETE FROM bond; UPDATE turns SET bondDay=NULL')
       if (action === 'clearHistory') return db.exec('DELETE FROM turns')
       const { id, kind } = value
       const old = this.data.entries.find(e => e.id === id)
@@ -163,7 +206,7 @@ class Memory {
         if (action === 'save' && old.text === text && old.kind === kind && old.day === day) return
         // A forgotten statement must not return through recent dialogue.
         if (action === 'remove' || old.text !== text)
-          db.prepare('DELETE FROM turns WHERE instr(user,?) OR instr(speech,?)').run(old.text, old.text)
+          db.prepare('DELETE FROM turns WHERE instr(user,?) OR instr(speech,?) OR instr(speech_ja,?)').run(old.text, old.text, old.text)
         db.prepare('DELETE FROM entries WHERE id=?').run(id)
         if (action === 'remove') return
       }
@@ -189,6 +232,6 @@ class Memory {
     if (resolved !== text) return this.data.entries.filter(e => e.kind === 'profile' && preferenceKey(e.text) === preferenceKey(resolved))
     return recall(this.data.entries, text)
   }
-  lastTopic() { return this.data.history.findLast(h => !question.test(h.user) && !h.user.includes('［隐私］'))?.user }
+  lastTopic() { return this.data.history.findLast(h => !h.greeting && !question.test(h.user) && !h.user.includes('［隐私］'))?.user }
 }
 module.exports = { Memory, protectedFile }

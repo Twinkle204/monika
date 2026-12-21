@@ -37,6 +37,8 @@ partial class Desktop {
     readonly DispatcherTimer motion = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(75) };
     readonly TranslateTransform offset = new TranslateTransform();
     readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly DispatcherTimer fadeClock = new DispatcherTimer { Interval=TimeSpan.FromSeconds(1) };
+    double fadeStart, fadeStrength, fadeDuration;
     Puppet puppet;
     double intensity=.5, lastFrame, lastMove, voiceStart;
     double[] levels;
@@ -126,6 +128,7 @@ partial class Desktop {
         chat.Height = Math.Min(chat.Height, area.Height - 16);
         P<Canvas>("Figure").RenderTransform = offset;
         motion.Tick += delegate { Animate(); };
+        fadeClock.Tick += delegate { Fade(clock.Elapsed.TotalSeconds); };
         if (SystemParameters.ClientAreaAnimation) motion.Start();
         hintTimer.Tick += delegate { DismissGreeting(); hintTimer.Stop(); P<Border>("Hint").Visibility = Visibility.Collapsed; };
         Pose("neutral", .5);
@@ -179,7 +182,13 @@ partial class Desktop {
         var v = value as Map;
         switch (kind) {
             case "company": UpdateCompany(v); break;
-            case "greeting": Greet((string)value); break;
+            case "greeting": Greet(v); break;
+            case "previewAudio":
+                if(settings.IsVisible && !muted && !ignoreAudio && (string)S<ComboBox>("TTS_PROVIDER").SelectedValue=="monika") {
+                    Feedback("欢迎回来。今天过得怎么样？",false);
+                    Play(Convert.FromBase64String((string)value));
+                }
+                break;
             case "greetingAudio":
                 if(CanGreet() && greetingShown && !muted && !ttsOff) {
                     greetingVoice=true;
@@ -220,8 +229,8 @@ partial class Desktop {
                 if(initial || changed) {
                     History((object[])v["history"],(string)v["name"]);
                     C<TextBox>("Input").Clear();
-                    Pose("neutral",.5);
                 }
+                ApplyFeeling((Map)v["relationship"]);
                 if(!initial) {
                     turnId++;
                     StopVoice();
@@ -244,24 +253,31 @@ partial class Desktop {
                 if(singleView && !waitingView) Hint("已看一次 · 30 秒内提问有效");
                 break;
             case "question":
-                if (C<TextBlock>("NoticeText").Text.StartsWith("对话 ·")) Banner("");
+                string previous=C<TextBlock>("NoticeText").Text;
+                if(previous.StartsWith("对话 ·") || previous.StartsWith("日语") || previous.StartsWith("朗读 ·")) Banner("");
                 Status("正在想…");
                 Bubble((string)value, true);
                 pending = Bubble("…", false);
-                Pose("thinking", .5);
+                if(!fadeClock.IsEnabled) Pose("thinking", .5);
                 break;
             case "partial":
+            case "translating":
+                if(kind=="translating") Status("正在补译日文…");
                 if (pending != null) pending.Text = (string)value;
                 C<ScrollViewer>("Scroll").ScrollToEnd();
                 break;
             case "reply":
-                if (pending == null) Bubble((string)v["speech"], false);
-                else pending.Text = (string)v["speech"];
+                ShowReply(v, pending);
+                if(smoke && Japanese(v).Length!=0) testJapaneseAt=clock.ElapsedMilliseconds;
                 pending = null;
-                Pose((string)v["emotion"], Convert.ToDouble(v["intensity"]));
+                ApplyFeeling(v);
                 C<ScrollViewer>("Scroll").ScrollToEnd();
                 break;
-            case "idle": busy = false; Status(""); break;
+            case "idle":
+                busy=false;
+                string state=muted || ignoreAudio ? "" : value as string;
+                Status(state=="loading"?"正在加载语音…":state=="synthesizing"?"正在合成语音…":"");
+                break;
             case "memory":
                 entries=(object[])value;
                 if(settings.IsVisible) FilterMemory();
@@ -272,7 +288,10 @@ partial class Desktop {
             case "managed":
                 MemorySaved(v);
                 break;
-            case "notice": Notice((string)value); break;
+            case "notice":
+                if(WaitingVoice) Status("");
+                Notice((string)value);
+                break;
         }
     }
 
@@ -335,7 +354,32 @@ partial class Desktop {
         } catch(Exception e) { StaticPortrait(e); }
     }
 
+    void ApplyFeeling(Map state) {
+        if(state.ContainsKey("stage")) {
+            string stage=(string)state["stage"];
+            S<TextBlock>("BondStage").Text=privateMode?"无痕中":memoryError!=""?"存档不可用":stage;
+            S<Button>("ResetBond").IsEnabled=!privateMode && memoryError=="";
+        }
+        double duration=state.ContainsKey("fadeSeconds")?Convert.ToDouble(state["fadeSeconds"]):15;
+        TimedPose((string)state["emotion"],Convert.ToDouble(state["intensity"]),duration);
+    }
+
+    void TimedPose(string key, double strength, double seconds) {
+        Pose(key,strength);
+        if(key=="neutral" || seconds<=0) return;
+        fadeStart=clock.Elapsed.TotalSeconds;
+        fadeDuration=seconds;
+        fadeStrength=strength;
+        fadeClock.Start();
+    }
+
+    void Fade(double now) {
+        intensity=fadeStrength*(1-(now-fadeStart)/fadeDuration);
+        if(intensity<.14) Pose("neutral",0);
+    }
+
     void Pose(string key, double strength) {
+        fadeClock.Stop();
         emotion=key;
         intensity=strength;
         if(puppet!=null) return;
@@ -385,14 +429,34 @@ partial class Desktop {
         C<ScrollViewer>("Scroll").ScrollToEnd();
         return message;
     }
+    string Japanese(Map reply) {
+        return reply.ContainsKey("speech_ja") ? (string)reply["speech_ja"] : "";
+    }
+    void ShowReply(Map reply, TextBlock block=null) {
+        if(block==null) block=Bubble("",false);
+        block.Text=(string)reply["speech"];
+        string ja=Japanese(reply);
+        if(!String.IsNullOrEmpty(ja)) {
+            block.Inlines.Add(new System.Windows.Documents.LineBreak());
+            block.Inlines.Add(new System.Windows.Documents.Run(ja) {
+                Foreground=Ink("#426C69"), FontSize=13, FontFamily=new FontFamily("Yu Gothic UI, Meiryo")
+            });
+        }
+    }
     void History(object[] items, string name) {
         var list = C<StackPanel>("Thread").Children;
         list.Clear();
         list.Add(new TextBlock {
             Text=items.Length > 0 ? "✧   最近的对话   ✧" : "✧   " + DateTime.Now.ToString("M月d日  ddd") + "   ✧",
             Foreground=Ink("#8C7C62"), FontSize=12, HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(0,10,0,14) });
-        foreach (Map turn in items) { Bubble((string)turn["user"], true); Bubble((string)turn["speech"], false); }
-        if (items.Length == 0) Bubble((name.Length == 0 ? "" : name + "，") + "那个……我在这里。\n想说什么都可以，我会听的。", false);
+        foreach (Map turn in items) {
+            if(!turn.ContainsKey("greeting")) Bubble((string)turn["user"], true);
+            ShowReply(turn);
+        }
+        if (items.Length == 0) ShowReply(new Map {
+            {"speech", (name.Length == 0 ? "" : name + "，") + "那个……我在这里。\n想说什么都可以，我会听的。"},
+            {"speech_ja", "あの、ここにいます。何でも聞きますよ。"}
+        });
     }
     void Banner(string text) {
         C<TextBlock>("NoticeText").Text = text;

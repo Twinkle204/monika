@@ -99,7 +99,7 @@ function fixture(t, options = {}) {
   return { memory, watcher, events, turn, run: (value, id = 1, action = 'send') =>
     turn.run({ action, value, id }, cfg, memory, watcher) }
 }
-const result = speech => Response.json({ choices: [{ message: { content: speech } }] })
+const result = speech => Response.json({ choices: [{ message: { content: JSON.stringify({speech,speech_ja:'はい。'}) } }] })
 
 test('打断生成后立即允许下一轮。即使旧请求忽略取消并迟到，也不保存、不朗读、不重置新状态', async t => {
   const { run, events, memory, turn } = fixture(t)
@@ -117,7 +117,7 @@ test('打断生成后立即允许下一轮。即使旧请求忽略取消并迟�
   await old
   assert.deepEqual(events.filter(e => e.id === 1).map(e => e.kind), ['question'])
   assert.deepEqual(events.filter(e => e.kind === 'idle').map(e => e.id), [2])
-  assert.deepEqual(memory.data.history, [{ user: '下一条', speech: '新回复', local: false }])
+  assert.deepEqual(memory.data.history, [{ user: '下一条', speech: '新回复', speech_ja:'はい。', local: false }])
 })
 
 test('打断录音识别后不回退、不提问，打断语音合成后不再发送音频', async t => {

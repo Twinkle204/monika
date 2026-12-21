@@ -12,7 +12,7 @@ partial class Desktop {
     Map fields;
     bool saving, privateMode, ttsOff;
     readonly string[] services = {"LLM","TTS","STT","VISION"};
-    readonly string[] pages = {"桌宠与快捷键","对话模型","语音","隐私与屏幕","记忆管理","自主陪伴"};
+    readonly string[] pages = {"桌宠与快捷键","对话模型","语音","隐私与屏幕","记忆管理","自主陪伴","情感互动"};
     T S<T>(string id) where T:class { return (T)settings.FindName(id); }
 
     void InitializeSettings() {
@@ -46,7 +46,7 @@ partial class Desktop {
         S<Button>("PauseCompany").Click+=delegate { ToggleCompany(); };
         S<Button>("PreviewGreeting").Click+=delegate {
             if(!pet.IsVisible) { Feedback("请先在托盘中显示桌宠。",true); return; }
-            Hint("想喝点什么吗？我也想泡杯茶了。");
+            Hint("想喝点什么吗？我也想泡杯茶了。\n何か飲みませんか？私もお茶をいれたいです。");
             Feedback("已在桌宠上预览。示例不朗读、不联网、不计次。",false);
         };
         S<Slider>("PetSize").ValueChanged+=delegate { S<TextBlock>("SizeValue").Text=S<Slider>("PetSize").Value+"%"; };
@@ -74,16 +74,30 @@ partial class Desktop {
             provider.SelectedValuePath="Tag";
             provider.SelectionChanged+=delegate { VoiceOptions(); };
         }
+        S<Button>("PreviewDaily").Click+=delegate { PreviewVoice("daily"); };
+        S<Button>("PreviewBright").Click+=delegate { PreviewVoice("bright"); };
         S<CheckBox>("PRIVATE_MODE").Click+=delegate {
             S<TextBox>("RECENT_TURNS").IsEnabled=S<CheckBox>("PRIVATE_MODE").IsChecked!=true;
         };
         ShowPage();
     }
 
+    void PreviewVoice(string style) {
+        if(muted) { Feedback("请在聊天窗口打开朗读后再试听。",true); return; }
+        if(busy || mic!=null || saving) { Feedback("请等待当前任务结束。",true); return; }
+        StopVoice();
+        turnId++;
+        ignoreAudio=false;
+        Feedback("正在本机合成日语问候…",false);
+        Send("previewVoice",style);
+    }
+
     void VoiceOptions() {
         foreach(var kind in new[]{"Stt","Tts"}) {
-            string value=S<ComboBox>(kind.ToUpperInvariant()+"_PROVIDER").SelectedValue as string;
-            S<StackPanel>(kind+"Details").Visibility=value=="off"?Visibility.Collapsed:Visibility.Visible;
+            var selected=S<ComboBox>(kind.ToUpperInvariant()+"_PROVIDER").SelectedItem as ComboBoxItem;
+            string value=selected==null?"":(string)selected.Tag;
+            S<StackPanel>(kind+"Details").Visibility=value=="off" || value=="monika"?Visibility.Collapsed:Visibility.Visible;
+            if(kind=="Tts") S<StackPanel>("JapaneseVoice").Visibility=value=="monika"?Visibility.Visible:Visibility.Collapsed;
             S<StackPanel>(kind+"Panel").Visibility=value=="api"?Visibility.Visible:Visibility.Collapsed;
         }
     }
@@ -100,6 +114,7 @@ partial class Desktop {
         ResetConfirmation();
         Feedback(page==4?(privateMode?"无痕模式下不访问记忆。":"点击一条记忆即可查看、修改或删除。"):"保存后即刻生效，屏幕分享会暂停。",false);
         if(page==5) Feedback("保存后重新计时。无痕、隐藏或锁屏时暂停问候。",false);
+        if(page==6) Feedback(privateMode?"无痕模式下不读取或更新相处进度。":"情绪会逐渐平复。无痕对话不延续情绪。",false);
     }
 
     void Feedback(string text,bool error) {

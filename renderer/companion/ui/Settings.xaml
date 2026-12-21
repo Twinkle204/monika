@@ -69,7 +69,7 @@
     <DockPanel>
      <StackPanel DockPanel.Dock="Top" Margin="12,0,0,28">
       <TextBlock FontSize="20" FontWeight="Bold"><Run Foreground="#B18339">✦ </Run>莫妮卡</TextBlock>
-      <TextBlock Text="桌面陪伴  /  v0.4" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
+      <TextBlock Text="桌面陪伴  /  v0.6" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
      </StackPanel>
      <TextBlock Name="ModeSummary" DockPanel.Dock="Bottom" Margin="11,0,0,0" Style="{StaticResource Info}"/>
      <ListBox Name="Categories" BorderThickness="0" Background="Transparent" SelectedIndex="0"
@@ -80,6 +80,7 @@
       <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE72E;</Run>　隐私与屏幕</TextBlock></ListBoxItem>
       <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE8F1;</Run>　记忆管理</TextBlock></ListBoxItem>
       <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE899;</Run>　自主陪伴</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xEB51;</Run>　情感互动</TextBlock></ListBoxItem>
      </ListBox>
     </DockPanel>
    </Border>
@@ -135,6 +136,8 @@
           <StackPanel Margin="8,0,0,0"><Label Content="请求超时（3–300 秒）"/><TextBox Name="API_TIMEOUT_SECONDS"/></StackPanel>
          </UniformGrid>
          <TextBlock Style="{StaticResource Info}" Text="新密钥使用当前 Windows 账户加密保存。原 .env 保持不动。更换地址时请重新填写或清除密钥。"/>
+         <CheckBox Name="AUTO_TRANSLATE_JA" Margin="0,12,0,0" Content="普通聊天缺少日文时自动补译一次"/>
+         <TextBlock Style="{StaticResource Info}" Text="只把本轮中文回复发给同一对话模型，可能额外收费。无痕、屏幕和本地记忆查询不补译。"/>
         </StackPanel>
        </Border>
        <TextBlock Name="Config" Style="{StaticResource Info}" Margin="8,0,8,0"/>
@@ -144,8 +147,17 @@
         <StackPanel>
          <TextBlock Text="回复朗读" FontWeight="SemiBold" Margin="0,0,0,10"/>
          <ComboBox Name="TTS_PROVIDER">
+          <ComboBoxItem Tag="monika">莫妮卡 · 本机日语（Y+ / Y☆）</ComboBoxItem>
           <ComboBoxItem Tag="system">Windows 本机语音</ComboBoxItem><ComboBoxItem Tag="api">语音合成接口</ComboBoxItem><ComboBoxItem Tag="off">关闭朗读</ComboBoxItem>
          </ComboBox>
+         <StackPanel Name="JapaneseVoice" Visibility="Collapsed">
+          <TextBlock Style="{StaticResource Info}" Margin="0,9,0,8" Text="平时用 Y+，开心时用 Y☆。关闭情绪联动后只用 Y+。没有有效日文时仅显示中文。"/>
+          <UniformGrid Columns="2">
+           <Button Name="PreviewDaily" Content="试听 Y+ · 日常" Margin="0,0,4,0" Padding="6,8"/>
+           <Button Name="PreviewBright" Content="试听 Y☆ · 开心" Margin="4,0,0,0" Padding="6,8"/>
+          </UniformGrid>
+          <TextBlock Style="{StaticResource Info}" Margin="0,7,0,0" Text="需本地语音包，首次加载约需几十秒。试听离线运行，不记入历史。"/>
+         </StackPanel>
          <StackPanel Name="TtsDetails">
           <StackPanel Name="TtsPanel"/>
           <Label Content="音色（本机可留空，接口填音色 ID）"/><TextBox Name="TTS_VOICE"/>
@@ -300,6 +312,38 @@
           <StackPanel Margin="8,0,0,0"><Label Content="结束时间" Target="{Binding ElementName=QUIET_END}"/><TextBox Name="QUIET_END" MaxLength="5"/></StackPanel>
          </UniformGrid>
          <TextBlock Style="{StaticResource Info}" Text="本机时间，可跨午夜。起止相同则关闭定时免打扰。仍可正常聊天。"/>
+        </StackPanel>
+       </Border>
+      </StackPanel>
+      <StackPanel Visibility="Collapsed">
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <TextBlock Text="情绪延续" FontWeight="SemiBold"/>
+         <TextBlock Style="{StaticResource Info}" Margin="0,6,0,10" Text="聊得开心时，笑意会留一会儿。说起烦心事或开始谈正事时，优先回应你现在的感受。"/>
+         <ComboBox Name="EMOTION_DURATION" SelectedValuePath="Tag" AutomationProperties.Name="情绪延续时长">
+          <ComboBoxItem Tag="off">仅当前回复</ComboBoxItem>
+          <ComboBoxItem Tag="short">短暂　最多 2 分钟</ComboBoxItem>
+          <ComboBoxItem Tag="natural">自然　最多 10 分钟</ComboBoxItem>
+          <ComboBoxItem Tag="long">悠长　最多 30 分钟</ComboBoxItem>
+         </ComboBox>
+         <CheckBox Name="EMOTION_VOICE" Content="朗读随情绪变化（日语切换语气，中文微调语速和音调）"/>
+         <CheckBox Name="EMOTION_ONLINE" Content="向在线对话模型提供语气和情绪提示（含主动问候）"/>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}">
+        <StackPanel>
+         <DockPanel>
+          <TextBlock Name="BondStage" DockPanel.Dock="Right" Foreground="#946922" FontSize="13"/>
+          <TextBlock Text="相处进度" FontWeight="SemiBold"/>
+         </DockPanel>
+         <TextBlock Style="{StaticResource Info}" Margin="0,6,0,4" Text="随着相处天数和对话增加，莫妮卡会慢慢放松。称呼由你决定。互动次数仅保存在本机，无痕期间暂停记录。"/>
+         <CheckBox Name="SHOW_FAMILIARITY" Content="在此页显示熟悉阶段"/>
+         <Border Background="#F6F6F0" Padding="12" CornerRadius="9" Margin="0,6,0,0">
+          <DockPanel>
+           <Button Name="ResetBond" Content="重置相处进度" DockPanel.Dock="Right" Padding="12,8" Background="#FCEEE7" Foreground="#9B4E39" FontSize="13"/>
+           <TextBlock Style="{StaticResource Info}" VerticalAlignment="Center" Margin="0,0,8,0" Text="重置后回到初识，清除当前情绪。&#x0A;保留称呼、档案、事件和最近对话。"/>
+          </DockPanel>
+         </Border>
         </StackPanel>
        </Border>
       </StackPanel>

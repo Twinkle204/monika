@@ -25,7 +25,8 @@ partial class Desktop {
         };
         S<Button>("RemoveMemory").Click+=delegate { ConfirmMemory("remove","RemoveMemory","删除这条记忆和包含原文的最近对话？"); };
         S<Button>("ClearHistory").Click+=delegate { ConfirmMemory("clearHistory","ClearHistory","只清空最近对话，保留用户档案和事件。"); };
-        S<Button>("Erase").Click+=delegate { ConfirmMemory("clear","Erase","清空当前数据库中的档案、事件和最近对话？旧版备份保留。"); };
+        S<Button>("Erase").Click+=delegate { ConfirmMemory("clear","Erase","清空档案、事件、最近对话和相处进度？旧版备份保留。"); };
+        S<Button>("ResetBond").Click+=delegate { ConfirmMemory("resetBond","ResetBond","确认重置情绪和相处进度？保留对话和记忆。"); };
     }
 
     void ResetConfirmation() {
@@ -33,6 +34,7 @@ partial class Desktop {
         S<Button>("RemoveMemory").Content="删除此条";
         S<Button>("ClearHistory").Content="清空最近对话";
         S<Button>("Erase").Content="清空全部记忆";
+        S<Button>("ResetBond").Content="重置相处进度";
     }
     void ConfirmMemory(string action,string button,string prompt) {
         if(!CanStart()) {Feedback("请先结束当前对话。",true);return;}
@@ -43,7 +45,7 @@ partial class Desktop {
         }
         ResetConfirmation();
         confirmAction=action;
-        S<Button>(button).Content=action=="remove"?"确认删除":"确认清空";
+        S<Button>(button).Content=action=="remove"?"确认删除":action=="resetBond"?"确认重置":"确认清空";
         Feedback(prompt,true);
     }
 
@@ -109,10 +111,12 @@ partial class Desktop {
         if((bool)result["resetChat"]) {
             StopVoice();
             History((object[])result["history"],(string)result["name"]);
-            Pose("neutral",.5);
         }
+        if(action=="resetBond") StopVoice();
+        ApplyFeeling((Map)result["relationship"]);
         BrowseMemory(action=="save" || action=="clear");
-        Feedback(action=="clear"?"当前数据库已清空。":action=="clearHistory"?"已清空最近对话，长期记忆已保留。":
+        Feedback(action=="resetBond"?"已回到初识，对话和记忆已保留。":
+            action=="clear"?"当前数据库已清空。":action=="clearHistory"?"已清空最近对话，长期记忆和相处进度已保留。":
             action=="remove"?"已删除记忆。":"记忆已保存。",false);
     }
 }

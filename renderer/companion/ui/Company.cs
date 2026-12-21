@@ -79,14 +79,16 @@ partial class Desktop {
             local?"未配置对话模型，使用本地短句。":(bool)state["fallback"]?"上一次问候使用了本地短句。":"使用已配置的对话模型。";
         Status(activity);
     }
-    void Greet(string speech) {
+    void Greet(Map greeting) {
         if(!CanGreet()) return;
-        Hint(speech);
+        string speech=(string)greeting["speech"];
+        string ja=Japanese(greeting);
+        Hint(String.IsNullOrEmpty(ja)?speech:speech+"\n"+ja);
         greetingShown=true;
         hintTimer.Interval=TimeSpan.FromSeconds(15);
         P<Border>("Hint").Cursor=Cursors.Hand;
         P<Border>("Hint").ToolTip="点击接着聊";
-        Bubble(speech,false);
-        Pose("happy",.4);
+        ShowReply(greeting);
+        ApplyFeeling(greeting);
     }
 }

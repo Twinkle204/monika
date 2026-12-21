@@ -3,6 +3,14 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { parseEnv } = require('node:util')
 const root = path.resolve(__dirname, '../../..')
+const emotionDefaults = { EMOTION_DURATION: 'natural', EMOTION_VOICE: 'true', EMOTION_ONLINE: 'false', SHOW_FAMILIARITY: 'false' }
+function emotionConfig(env) {
+  const { EMOTION_DURATION: duration, EMOTION_VOICE: voice, EMOTION_ONLINE: online, SHOW_FAMILIARITY: show } = { ...emotionDefaults, ...env }
+  const seconds = { off: 0, short: 120, natural: 600, long: 1800 }[duration]
+  if (!Number.isFinite(seconds) || ![voice, online, show].every(x => ['true','false'].includes(x)))
+    throw Error('请选择有效的情绪时长和联动选项')
+  return { seconds, voice: voice === 'true', online: online === 'true', show: show === 'true' }
+}
 const proactiveDefaults = {
   PROACTIVE_ENABLED: 'true', PROACTIVE_VOICE: 'true', PROACTIVE_MINUTES: '30',
   PROACTIVE_DAILY_LIMIT: '8', QUIET_START: '22:00', QUIET_END: '08:00'
@@ -63,7 +71,7 @@ function config(env) {
   stt.python = env.WHISPER_PYTHON || 'python'
   if (/[\\/]/.test(stt.python)) stt.python = path.resolve(root, stt.python)
   stt.dir = env.WHISPER_MODEL_DIR ? path.resolve(root, env.WHISPER_MODEL_DIR) : ''
-  tts.provider = provider('TTS_PROVIDER', ['system', 'api', 'off'])
+  tts.provider = provider('TTS_PROVIDER', ['system', 'monika', 'api', 'off'])
   tts.voice = env.TTS_VOICE || ''
   tts.rate = number('TTS_RATE', 1, 0.5, 2)
   tts.pitch = number('TTS_PITCH', 1, 0.5, 2)
@@ -73,22 +81,28 @@ function config(env) {
   if (stt.provider === 'api' && stt.issue) notices.push(stt.issue + (stt.dir ? '，将尝试本地识别' : ''))
   if (stt.provider === 'local' && !stt.dir) notices.push('本地识别需要 WHISPER_MODEL_DIR')
   if (tts.provider === 'api' && tts.issue) notices.push(tts.issue)
-  let proactive
+  let emotion, proactive
+  try { emotion = emotionConfig(env) }
+  catch (e) {
+    notices.push(e.message + '，已使用默认情绪设置')
+    emotion = emotionConfig({})
+  }
   try { proactive = proactiveConfig(env) }
   catch (e) {
     notices.push(e.message + '，已暂停主动交流')
     proactive = proactiveConfig({ PROACTIVE_ENABLED: 'false' })
   }
   return {
-    llm, vision, stt, tts, notices, proactive,
+    llm, vision, stt, tts, notices, proactive, emotion,
     name: (env.USER_NAME || '').slice(0, 50),
     turns: Math.floor(number('RECENT_TURNS', 10, 1, 100)),
     timeout: number('API_TIMEOUT_SECONDS', 45, 3, 300) * 1000,
     enabled: false,
     private: env.PRIVATE_MODE === 'true',
+    autoTranslate: env.AUTO_TRANSLATE_JA !== 'false',
     interval: number('SCREEN_INTERVAL_SECONDS', 10, 3, 3600) * 1000,
     exclude: env.SCREEN_EXCLUDE ?? 'WeChat,Weixin,微信,QQ,Telegram,Discord,Slack,Teams,飞书,钉钉,Bitwarden,KeePass,1Password,.env',
     ptt: (env.PTT_KEY || 'F8').toUpperCase(), stop: env.STOP_KEY || 'F9'
   }
 }
-module.exports = { root, config, proactiveDefaults, proactiveConfig }
+module.exports = { root, config, proactiveDefaults, proactiveConfig, emotionDefaults, emotionConfig }

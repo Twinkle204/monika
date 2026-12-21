@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 
 partial class Desktop {
     byte[] testWav;
+    long testJapaneseAt;
     static int ScreenCheck(string exclusions) {
         var start = new System.Diagnostics.ProcessStartInfo {
             FileName=Path.Combine(Folder, "bin/monika-win.exe"), Arguments="--check-only",
@@ -151,6 +152,7 @@ partial class Desktop {
         chat.Hide();
         Send("pulse",CanGreet());
         await Until(()=>greetingShown && companyState=="等你回应","greeting bubble");
+        if(!P<TextBlock>("HintText").Text.Contains("\n")) throw new Exception("bilingual greeting");
         if(chat.IsVisible || P<Border>("Hint").Visibility!=Visibility.Visible || greetingVoice) throw new Exception("unexpected focus or voice");
         Shot(pet,"greeting");
         Interrupt();
@@ -158,16 +160,138 @@ partial class Desktop {
         OpenChat();
         Edit(true);
     }
+    async Task CheckEmotion() {
+        S<ListBox>("Categories").SelectedIndex=6;
+        if((string)S<ComboBox>("EMOTION_DURATION").SelectedValue!="natural" ||
+            S<CheckBox>("EMOTION_VOICE").IsChecked!=true || S<CheckBox>("EMOTION_ONLINE").IsChecked!=false ||
+            S<TextBlock>("BondStage").Text!="") throw new Exception("emotion defaults");
+        S<CheckBox>("SHOW_FAMILIARITY").IsChecked=true;
+        S<ComboBox>("EMOTION_DURATION").SelectedValue="short";
+        ApplySettings();
+        await Until(()=>!saving && S<TextBlock>("BondStage").Text=="初识","familiarity stage");
+        C<Button>("Mute").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        C<TextBox>("Input").Text="你今天真可爱";
+        Submit();
+        await Until(()=>!busy && emotion=="shy","shy");
+        double first=intensity;
+        C<TextBox>("Input").Text="嗯，我在听";
+        Submit();
+        await Until(()=>!busy && emotion=="shy" && intensity<first,"shy continuation");
+        if(fadeDuration!=120 || !muted || player!=null) throw new Exception("emotion duration or mute");
+        if(puppet==null && P<Image>("Portrait").Source==null && P<TextBlock>("Expression").Text!=Expressions["shy"])
+            throw new Exception("text expression continuation");
+        C<TextBox>("Input").Text="面试没过，有点难过";
+        Submit();
+        await Until(()=>!busy && emotion=="sad","comfort");
+        Fade(fadeStart+121);
+        if(emotion!="neutral" || fadeClock.IsEnabled) throw new Exception("idle fade");
+        string beforeReset=Json.Serialize(entries);
+        ClickSetting("ResetBond");
+        if(confirmAction!="resetBond") throw new Exception("confirm bond reset");
+        ClickSetting("ResetBond");
+        await Until(()=>S<TextBlock>("Feedback").Text.Contains("已回到初识"),"reset bond");
+        if(Json.Serialize(entries)!=beforeReset) throw new Exception("bond reset lost memory");
+        C<Button>("Mute").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    async Task CheckVoiceQueue() {
+        await Until(()=>player==null,"finish TTS");
+        var first=testWav;
+        var second=(byte[])first.Clone();
+        Receive("idle","synthesizing");
+        if(!WaitingVoice) throw new Exception("missing voice status");
+        Play(first);
+        Play(second);
+        if(voiceQueue.Count!=1 || testWav!=first || WaitingVoice) throw new Exception("voice overlap");
+        await Until(()=>player==null,"drain voice queue");
+        if(testWav!=second || voiceQueue.Count!=0) throw new Exception("missing second audio");
+        Play(first);
+        Play(second);
+        Interrupt();
+        await Task.Yield();
+        if(testWav!=first || voiceQueue.Count!=0 || player!=null) throw new Exception("voice after interrupt");
+    }
+    void CheckTranslation() {
+        Receive("question","发芽了吗？");
+        Receive("translating","发芽啦。");
+        var bubble=pending;
+        if(bubble.Text!="发芽啦。" || !activity.Contains("补译")) throw new Exception("translation progress");
+        Interrupt();
+        if(pending!=null || bubble.Text!="发芽啦。" || activity!="") throw new Exception("cancel translation");
+        Receive("notice","日语补译 · 测试");
+        Receive("question","喝茶吗");
+        Receive("translating","好呀。");
+        bubble=pending;
+        Receive("reply",new System.Collections.Generic.Dictionary<string,object> {
+            {"speech","好呀。"},{"speech_ja","いいですね。"},{"emotion","happy"},{"intensity",.4}
+        });
+        Receive("idle",true);
+        Shot(chat,"translated-reply");
+        var shown=new System.Windows.Documents.TextRange(bubble.ContentStart,bubble.ContentEnd).Text;
+        if(!shown.Contains("好呀。") || !shown.Contains("いいですね。") || pending!=null ||
+           activity!="" || C<TextBlock>("NoticeText").Text!="") throw new Exception("translated reply");
+    }
+    async Task CheckJapaneseTurns() {
+        ApplySettings();
+        await Until(()=>!saving && (string)fields["TTS_PROVIDER"]=="monika","save Japanese voice");
+        var timings=new System.Text.StringBuilder("round,sendToReadyMs,japaneseToReadyMs,leadingMs\n");
+        int round=0, firstSize=0;
+        foreach(string line in new[]{"我回来了","成功了","你好","今天好累","你真可爱","嗯","我很伤心","认真一点","好多了","太好了","我回来了"}) {
+            if(round==10) {
+                testWav=null;
+                C<TextBox>("Input").Text="今天好累";
+                Submit();
+                await Until(()=>!busy,"interrupt before audio");
+                if(testWav!=null) throw new Exception("missed interrupt window");
+                Interrupt();
+            }
+            C<TextBox>("Input").Text=line;
+            testWav=null;
+            testJapaneseAt=0;
+            long start=clock.ElapsedMilliseconds;
+            Submit();
+            while(testWav==null && clock.ElapsedMilliseconds-start<30000) await Task.Delay(10);
+            if(testWav==null || busy || testJapaneseAt<start || BitConverter.ToInt32(testWav,24)!=32000)
+                throw new Exception("Japanese turn "+round);
+            using(var buffer=new MemoryStream(testWav))
+            using(var audio=new System.Media.SoundPlayer(buffer)) audio.Load();
+            int onset=Array.FindIndex(Motion.Envelope(testWav),x=>x>.05);
+            long ready=clock.ElapsedMilliseconds;
+            if(onset<0) throw new Exception("silent audio");
+            if(round==0) firstSize=testWav.Length;
+            if(round==10 && testWav.Length!=firstSize) throw new Exception("stale audio after interrupt");
+            round++;
+            timings.AppendLine(round+","+(ready-start)+","+(ready-testJapaneseAt)+","+(onset*1000/30));
+        }
+        File.WriteAllText(Path.Combine(Verification,"japanese-latency.csv"),timings.ToString(),Utf8);
+    }
     async Task CheckSettings() {
         Edit(true);
         await Task.Delay(200);
         if(!settings.IsVisible) throw new Exception("settings");
+        if(S<CheckBox>("AUTO_TRANSLATE_JA").IsChecked!=true) throw new Exception("translation setting");
         for(int i=0;i<pages.Length;i++) {
             S<ListBox>("Categories").SelectedIndex=i;
             Shot(settings,i==0?"settings":"settings-"+i);
         }
+        S<ListBox>("Categories").SelectedIndex=2;
+        S<ComboBox>("TTS_PROVIDER").SelectedValue="monika";
+        if(S<StackPanel>("JapaneseVoice").Visibility!=Visibility.Visible || S<StackPanel>("TtsDetails").IsVisible)
+            throw new Exception("Japanese voice options: "+S<ComboBox>("TTS_PROVIDER").SelectedValue+" "+S<StackPanel>("JapaneseVoice").Visibility+" "+S<StackPanel>("TtsDetails").Visibility);
+        Shot(settings,"voice-ja");
+        if(Environment.GetEnvironmentVariable("MONIKA_TEST_JA")=="1") {
+            foreach(string button in new[]{"PreviewDaily","PreviewBright"}) {
+                testWav=null;
+                ClickSetting(button);
+                for(int i=0;i<1200 && testWav==null;i++) await Task.Delay(100);
+                if(testWav==null || BitConverter.ToInt32(testWav,24)!=32000 || !Array.Exists(Motion.Envelope(testWav),x=>x>.2))
+                    throw new Exception(button+" playback");
+            }
+            await CheckJapaneseTurns();
+        }
+        S<ComboBox>("TTS_PROVIDER").SelectedValue="system";
         await CheckCompany();
         await CheckMemory();
+        await CheckEmotion();
         S<ListBox>("Categories").SelectedIndex=1;
         S<Button>("TestConnection").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(()=>S<Button>("TestConnection").IsEnabled && S<TextBlock>("Feedback").Text.Contains("LLM"),"unconfigured connection test");
@@ -183,6 +307,7 @@ partial class Desktop {
         S<CheckBox>("Follow").IsChecked=false;
         ApplySettings();
         await Until(()=>!saving && privateMode,"private mode");
+        if(S<Button>("ResetBond").IsEnabled || S<TextBlock>("BondStage").Text!="无痕中") throw new Exception("private stage");
         if(entries.Length!=0 || filtered.Count!=0 || S<StackPanel>("MemoryBrowser").Visibility!=Visibility.Collapsed)
             throw new Exception("private memory");
         double oldLeft=pet.Left;
@@ -251,6 +376,8 @@ partial class Desktop {
             if(mouth==null || !Array.Exists(mouth,x=>x>.2)) throw new Exception("TTS envelope");
             using (var buffer = new MemoryStream(testWav))
             using (var audio = new System.Media.SoundPlayer(buffer)) audio.Load();
+            await CheckVoiceQueue();
+            CheckTranslation();
             await CheckSettings();
             Send("watch","once");
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured vision");
@@ -259,7 +386,7 @@ partial class Desktop {
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
                 (HasModel ? "PASS: Live2D, gaze, turn, hair, blink, " : "PASS: no model, ") +
-                "settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, speech envelope, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
+                "settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, emotion fade, context switch, mute, bond reset, speech envelope, voice queue, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();
         } catch (Exception e) { Fail(e); }

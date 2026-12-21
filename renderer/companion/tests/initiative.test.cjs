@@ -98,17 +98,17 @@ test('隐藏、打字、手动暂停、无痕、关闭、休眠都不会发起�
 test('主动请求最多两条偏好，不传旧对话、事件或屏幕，回复可以承接一次且十分钟过期', async t => {
   const {bot,advance,received,memory,cfg} = fixture(t,model)
   const calls = []
-  t.mock.method(globalThis,'fetch',async (_,init)=>{calls.push(init.body);return reply('一起喝杯茶吗？')})
+  t.mock.method(globalThis,'fetch',async (_,init)=>{calls.push(init.body);return reply(JSON.stringify({speech:'一起喝杯茶吗？',speech_ja:'お茶にしませんか？'}))})
   await advance(30)
   assert.match(calls[0],/小林.*不喝咖啡.*喜欢红茶/)
-  assert.doesNotMatch(calls[0],/第三条偏好|旧对话|旧回答|旧事件|image_url/)
-  assert.equal(received('greeting')[0].value,'一起喝杯茶吗？')
+  assert.doesNotMatch(calls[0],/第三条偏好|旧对话|旧回答|旧事件|image_url|情绪参考|相处语气/)
+  assert.equal(received('greeting')[0].value.speech,'一起喝杯茶吗？')
   const greeting=bot.take()
   assert.equal(greeting,'一起喝杯茶吗？')
   assert.equal(bot.take(),'')
   const follow=messages(memory,cfg,'好呀',null,greeting)
-  assert.equal(follow.at(-2).role,'assistant')
-  assert.match(follow.at(-2).content,/一起喝杯茶吗/)
+  assert.deepEqual(follow.map(m=>m.role),['system','user'])
+  assert.equal(JSON.parse(follow.at(-1).content).上次问候,greeting)
   assert.doesNotMatch(JSON.stringify(messages(memory,{...cfg,private:true},'好呀',null,greeting)),/一起喝杯茶吗/)
   await advance(40)
   assert.equal(bot.take(),'')
@@ -118,7 +118,7 @@ test('主动请求最多两条偏好，不传旧对话、事件或屏幕，回�
 test('全局静音和单独关闭问候朗读均保留气泡，打开时只合成一次', async t => {
   let spoken=0
   t.mock.method(globalThis,'fetch',async(url,init)=>{
-    if (url.endsWith('/chat/completions')) return reply('休息片刻吧。')
+    if (url.endsWith('/chat/completions')) return reply(JSON.stringify({speech:'休息片刻吧。',speech_ja:'少し休みましょう。'}))
     assert.equal(JSON.parse(init.body).input,'休息片刻吧。')
     spoken++
     const wav=Buffer.alloc(48)
@@ -132,6 +132,18 @@ test('全局静音和单独关闭问候朗读均保留气泡，打开时只合�
     assert.equal(received('greetingAudio').length,Number(on==='true'&&!muted))
   }
   assert.equal(spoken,1)
+})
+
+test('在线问候缺日文时使用成对的本地问候，只消耗一次请求和一次配额', async t=>{
+  const {advance,received,bot}=fixture(t,model)
+  const net=t.mock.method(globalThis,'fetch',async()=>reply('只有中文的问候'))
+  await advance(30)
+  assert.equal(net.mock.callCount(),1)
+  assert.equal(bot.record.count,1)
+  assert.equal(bot.fallback,true)
+  const [{value}]=received('greeting')
+  assert.match(value.speech,/泡杯茶/)
+  assert.match(value.speech_ja,/お茶/)
 })
 
 test('生成中开启免打扰会取消请求，迟到结果不弹窗也不朗读', async t => {
