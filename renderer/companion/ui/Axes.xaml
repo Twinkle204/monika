@@ -1,0 +1,98 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="莫妮卡 · 九轴预览与互动" Width="832" Height="588" WindowStartupLocation="CenterScreen"
+ Background="Transparent" AllowsTransparency="True" WindowStyle="None" Topmost="True" ResizeMode="NoResize"
+ Foreground="#1F434D" FontFamily="Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="12,7"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="#EAF0EC"/><Setter Property="Foreground" Value="#245661"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Border Name="Box" CornerRadius="8" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".72"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".5"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="Slider">
+   <Setter Property="Minimum" Value="-100"/><Setter Property="Maximum" Value="100"/>
+   <Setter Property="Height" Value="28"/><Setter Property="Margin" Value="7,0"/>
+   <Setter Property="IsMoveToPointEnabled" Value="True"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Slider">
+     <Grid Background="Transparent">
+      <Border Height="4" CornerRadius="2" Background="#D6E4DF"/>
+      <Rectangle Width="2" Height="12" Fill="#C7A068"/>
+      <Track Name="PART_Track">
+       <Track.Thumb>
+        <Thumb Width="14" Height="14" Cursor="Hand">
+         <Thumb.Template>
+          <ControlTemplate TargetType="Thumb"><Ellipse Fill="#246071" Stroke="#FFFFFF" StrokeThickness="1"/></ControlTemplate>
+         </Thumb.Template>
+        </Thumb>
+       </Track.Thumb>
+      </Track>
+     </Grid>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Border Background="#FBF9F3" BorderThickness="1" BorderBrush="#DFD3B8" CornerRadius="20" ClipToBounds="True">
+  <Grid Margin="19,0,19,18">
+   <Grid.RowDefinitions><RowDefinition Height="70"/><RowDefinition/></Grid.RowDefinitions>
+   <Grid Name="Header" Background="Transparent">
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <TextBlock Foreground="#BD903E" FontSize="19" Text="✦" Margin="3,2,9,0"/>
+     <TextBlock FontSize="21" FontWeight="Bold" Text="九轴预览与互动"/>
+    </StackPanel>
+    <Button Name="Close" Content="×" FontSize="22" HorizontalAlignment="Right" VerticalAlignment="Center" Background="Transparent"/>
+   </Grid>
+   <Grid Grid.Row="1">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Background="#E9F0EB" CornerRadius="16">
+     <Grid>
+      <Image Name="Model" Height="480" Width="330" VerticalAlignment="Bottom" RenderOptions.BitmapScalingMode="HighQuality" Cursor="Hand"/>
+      <Border Background="#FFFDF6" CornerRadius="12" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="14" Padding="11,5">
+       <TextBlock Name="Mode" Text="自动跟随" Foreground="#236258" FontSize="12"/>
+      </Border>
+     </Grid>
+    </Border>
+    <Grid Grid.Column="2">
+     <Grid.RowDefinitions><RowDefinition Height="194"/><RowDefinition Height="12"/><RowDefinition /></Grid.RowDefinitions>
+     <Border Background="White" CornerRadius="15" BorderThickness="1" BorderBrush="#E9E3D6" Padding="17">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="159"/></Grid.ColumnDefinitions>
+       <StackPanel VerticalAlignment="Center">
+        <TextBlock FontSize="17" FontWeight="Bold" Text="头部方向"/>
+        <TextBlock LineHeight="23" Margin="0,10,12,14" TextWrapping="Wrap" Foreground="#577273"
+         Text="点箭头试转头，点中心看正面。直接在左图摸头、戳脸或拖动发辫和呆毛。"/>
+        <Button Name="Auto" Content="恢复自动动作" Background="#265C68" Foreground="White" HorizontalAlignment="Left"/>
+       </StackPanel>
+       <UniformGrid Name="Directions" Grid.Column="1" Rows="3" Columns="3" />
+      </Grid>
+     </Border>
+     <Border Grid.Row="2" CornerRadius="15" BorderThickness="1" BorderBrush="#E9E3D6" Background="White" Padding="17,14">
+      <Grid>
+       <Grid.RowDefinitions><RowDefinition Height="38"/><RowDefinition Height="36"/><RowDefinition/><RowDefinition Height="28"/></Grid.RowDefinitions>
+       <TextBlock Text="独立调节" FontWeight="Bold" FontSize="17" VerticalAlignment="Center"/>
+       <Button Name="Reset" HorizontalAlignment="Right" VerticalAlignment="Center" Content="全部回正" FontSize="13"/>
+       <UniformGrid Grid.Row="1" Columns="3" Margin="55,0,0,0" VerticalAlignment="Center" TextBlock.TextAlignment="Center" TextBlock.Foreground="#517171">
+        <TextBlock Text="左右转 X"/><TextBlock Text="俯仰 Y"/><TextBlock Text="侧倾 Z"/>
+       </UniformGrid>
+       <UniformGrid Grid.Row="2" Columns="1" Rows="3" Width="55" HorizontalAlignment="Left">
+        <TextBlock Text="头部" VerticalAlignment="Center"/><TextBlock Text="胸部" VerticalAlignment="Center"/><TextBlock Text="腰部" VerticalAlignment="Center"/>
+       </UniformGrid>
+       <UniformGrid Name="Axes" Grid.Row="2" Columns="3" Rows="3" Margin="55,0,0,0"/>
+       <TextBlock Grid.Row="3" Foreground="#6C807E" FontSize="12" Text="头部左右各可转约 32°。关闭窗口后恢复自动动作。" VerticalAlignment="Bottom"/>
+      </Grid>
+     </Border>
+    </Grid>
+   </Grid>
+  </Grid>
+ </Border>
+</Window>

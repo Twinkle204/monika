@@ -69,7 +69,7 @@
     <DockPanel>
      <StackPanel DockPanel.Dock="Top" Margin="12,0,0,28">
       <TextBlock FontSize="20" FontWeight="Bold"><Run Foreground="#B18339">✦ </Run>莫妮卡</TextBlock>
-      <TextBlock Text="桌面陪伴  /  v0.6" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
+      <TextBlock Text="桌面陪伴  /  v0.7 dev.7" Foreground="#68817C" FontSize="12" Margin="2,5,0,0"/>
      </StackPanel>
      <TextBlock Name="ModeSummary" DockPanel.Dock="Bottom" Margin="11,0,0,0" Style="{StaticResource Info}"/>
      <ListBox Name="Categories" BorderThickness="0" Background="Transparent" SelectedIndex="0"
@@ -104,7 +104,7 @@
           <CheckBox Name="AlwaysOnTop" Content="桌宠保持置顶"/>
           <CheckBox Name="Follow" Content="视线跟随鼠标" ToolTip="仅在动态模型下生效，无需读取屏幕"/>
          </UniformGrid>
-         <TextBlock Text="拖动后自动记住位置。视线跟随只用鼠标坐标，需要动态模型。" Style="{StaticResource Info}" Margin="0,5,0,0"/>
+         <TextBlock Text="动态模型可右键试动作，按住 Shift 点头顶或脸颊。打开视线跟随后可轻扫发梢，无需分享屏幕。" Style="{StaticResource Info}" Margin="0,5,0,0"/>
         </StackPanel>
        </Border>
        <Border Style="{StaticResource Card}">

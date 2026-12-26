@@ -90,5 +90,6 @@ partial class Desktop {
         P<Border>("Hint").ToolTip="点击接着聊";
         ShowReply(greeting);
         ApplyFeeling(greeting);
+        if(puppet!=null) puppet.pose.Greet();
     }
 }

@@ -42,6 +42,7 @@ partial class Desktop {
     Puppet puppet;
     double intensity=.5, lastFrame, lastMove, voiceStart;
     double[] levels;
+    string vowels="";
     Point lastPoint;
     bool follow=true, singleView, waitingView;
     int interval;
@@ -206,6 +207,14 @@ partial class Desktop {
                     UseModel(Json.ConvertToType<Puppet.Model>(value));
                 } catch(Exception e) { StaticPortrait(e); }
                 break;
+            case "geometry":
+                if(puppet==null || !puppet.Native || !awaitingGeometry) break;
+                awaitingGeometry=false;
+                try {
+                    if(value==null) throw new InvalidDataException("Cubism");
+                    puppet.Render((string)value);
+                } catch(Exception) { UseCompatibilityRig(); }
+                break;
             case "settingsError":
                 Saved((string)value);
                 break;
@@ -298,7 +307,7 @@ partial class Desktop {
     void UseModel(Puppet.Model model) {
         if(model==null) throw new InvalidDataException("No Cubism geometry");
         puppet=new Puppet(Path.Combine(Root,"assets/models/Monica"),model,576);
-        puppet.Render();
+        puppet.Render(model.rest);
         P<Border>("TextPet").Visibility=Visibility.Collapsed;
         var body=P<Image>("Portrait");
         body.Source=puppet.image;
@@ -308,16 +317,18 @@ partial class Desktop {
         Canvas.SetLeft(body,25.5); Canvas.SetTop(body,-12);
         offset.Y=0;
         var figure=P<Canvas>("Figure");
-        figure.ToolTip="点击聊天 · 拖动移动 · 右键试表情";
+        figure.ToolTip="点击聊天 · 拖动移动 · 右键九轴预览\n按住 Shift 摸头、戳脸、拖动发辫或呆毛";
         figure.ContextMenu=FigureMenu();
         lastFrame=clock.Elapsed.TotalSeconds;
         motion.Interval=TimeSpan.FromMilliseconds(33);
         motion.Start();
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--preview")>=0) ShowAxes();
     }
 
     void StaticPortrait(Exception error) {
         if(smoke) { Fail(error); return; }
         Log("Live2D 回退到静态立绘 "+error.GetType().Name);
+        if(axesWindow!=null) axesWindow.Close();
         puppet=null;
         motion.Interval=TimeSpan.FromMilliseconds(75);
         if(!SystemParameters.ClientAreaAnimation) motion.Stop();
@@ -325,6 +336,14 @@ partial class Desktop {
         P<Canvas>("Figure").ToolTip="点击聊天 · 拖动移动";
         Pose(emotion,intensity);
         Hint("动态模型加载失败，已切换到备用显示");
+    }
+
+    bool awaitingGeometry;
+    void UseCompatibilityRig() {
+        awaitingGeometry=false;
+        puppet.Fallback();
+        if(axesWindow!=null) ((TextBlock)axesWindow.FindName("Mode")).Text="兼容模式";
+        Hint("原生模型响应异常，已切换到兼容动作");
     }
 
     void Animate() {
@@ -335,22 +354,32 @@ partial class Desktop {
             return;
         }
         try {
+            // At most one local frame in flight, even when the service is busy.
+            if(awaitingGeometry) {
+                if(t-lastFrame>2) UseCompatibilityRig();
+                return;
+            }
             double x=0,y=0;
             if(follow) {
                 var cursor=Forms.Cursor.Position;
                 Point point=P<Canvas>("Figure").PointFromScreen(new Point(cursor.X,cursor.Y));
                 if(point!=lastPoint) {lastMove=t;lastPoint=point;}
                 double attention=Math.Max(0,Math.Min(1,7-(t-lastMove)));
-                double dx=point.X-121,dy=point.Y-94;
-                x=attention*dx/Math.Sqrt(dx*dx+170*170);
-                y=attention*dy/Math.Sqrt(dy*dy+128*128);
+                Vector look=Motion.LookDirection(point.X-121,point.Y-94);
+                x=attention*look.X;
+                y=attention*look.Y;
             }
             int frame=(int)((t-voiceStart)*30);
             double level=player==null ? 0 : levels==null ? .44+.31*Math.Sin(16*t) :
                 frame>=0 && frame<levels.Length ? levels[frame] : 0;
-            puppet.pose.Step(t-lastFrame,x,y,emotion,intensity,level);
+            char vowel=player!=null && frame>=0 && frame<vowels.Length ? vowels[frame] : '-';
+            puppet.pose.Listening=mic!=null;
+            puppet.pose.Step(t-lastFrame,x,y,emotion,intensity,level,vowel);
             lastFrame=t;
-            puppet.Render();
+            if(puppet.Native) {
+                awaitingGeometry=true;
+                Send("pose",puppet.pose.Parameters());
+            } else puppet.Render();
         } catch(Exception e) { StaticPortrait(e); }
     }
 

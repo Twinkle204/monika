@@ -4,6 +4,7 @@ import io
 import json
 import queue
 import re
+import struct
 import sys
 import threading
 from pathlib import Path
@@ -55,8 +56,37 @@ def parts(text):
         yield text
 
 
+def mouth_track(wav, text):
+    # SoVITS provides no timestamps. Spread morae over voiced time, skipping pauses.
+    symbols, _, _ = engine.clean_text(text.strip(), "ja", "v2")
+    phones = "".join(s.lower() if s in ("a", "i", "u", "e", "o", "I", "U", "N")
+                     else "|" if s in (",", ".", "…", "!", "?", "_") else "" for s in symbols)
+    phrases = [p for p in phones.split("|") if p]
+    vowels = "".join(phrases)
+    frame = np.arange(0, len(wav) * 30, engine.rate) // 30
+    if not vowels:
+        return b"-" * len(frame)
+    power = np.add.reduceat(wav * wav, frame) / np.diff(np.append(frame, len(wav)))
+    weights = np.minimum(1, np.sqrt(power) * 50)
+    weights[weights < .12] = 0
+    elapsed = weights.cumsum()
+    # Match punctuation to the longest internal pauses when enough are audible.
+    voiced = np.flatnonzero(weights)
+    gaps = np.diff(voiced)
+    cuts = np.flatnonzero(gaps >= 4)
+    if len(phrases)>1 and len(cuts)>=len(phrases)-1:
+        cuts = np.sort(cuts[np.argsort(gaps[cuts])[-(len(phrases)-1):]])
+        times = np.r_[0, elapsed[voiced[cuts]], elapsed[-1]]
+        centers = np.interp(elapsed - weights/2, times, np.r_[0, np.cumsum(list(map(len, phrases)))])
+    else:
+        centers = (elapsed - weights / 2) * len(vowels) / max(1, weights.sum())
+    return "".join(vowels[min(int(pos), len(vowels)-1)] if w else "-"
+                   for pos, w in zip(centers, weights)).encode("ascii")
+
+
 def speak(text, style):
     segments = []
+    track = bytearray()
     for part in parts(text):
         check_cancelled()
         if not re.search(r"[ぁ-ヺ一-龯a-zA-Z0-9０-９]", part):
@@ -74,6 +104,11 @@ def speak(text, style):
                     start = int(np.argmax(np.abs(wav) > .0005))
                     wav = wav[max(0, start - engine.rate // 20):]
                 segments.append(wav)
+                try:
+                    track.extend(mouth_track(wav, part))
+                except Exception:
+                    # Never discard playable speech if the optional phoneme lookup fails.
+                    track.extend(b"-" * ((len(wav)*30 + engine.rate-1) // engine.rate))
                 break
         else:
             raise ValueError("No usable reading")
@@ -81,6 +116,15 @@ def speak(text, style):
         raise ValueError("Empty utterance")
     buf = io.BytesIO()
     sf.write(buf, np.concatenate(segments), engine.rate, format="WAV", subtype="PCM_16")
+    # RIFF readers skip unknown chunks. Only mouth shapes travel with this audio.
+    buf.seek(0, io.SEEK_END)
+    buf.write(struct.pack("<4sI", b"vowl", len(track)))
+    buf.write(track)
+    if len(track) % 2:
+        buf.write(b"\0")
+    length = buf.tell()
+    buf.seek(4)
+    buf.write(struct.pack("<I", length - 8))
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 

@@ -47,13 +47,111 @@ partial class Desktop {
         var large=new MenuItem { Header="放大显示", IsCheckable=true, IsChecked=scaleFactor>1 };
         large.Click+=delegate { ResizePet(large.IsChecked?1.55:1); StoreView(); };
         menu.Items.Add(large);
+        var shake=new MenuItem { Header="轻轻摇头" };
+        shake.Click+=delegate { if(puppet!=null) puppet.pose.Shake(); };
+        menu.Items.Add(shake);
+        var greet=new MenuItem { Header="点头问好" };
+        greet.Click+=delegate { if(puppet!=null) puppet.pose.Greet(); };
+        menu.Items.Add(greet);
+        var preview=new MenuItem { Header="九轴预览与互动…" };
+        preview.Click+=delegate { ShowAxes(); };
+        menu.Items.Add(preview);
         return menu;
+    }
+
+    // Capture only an actual touch. Ordinary clicks and drags still belong to the window.
+    void BindContact(Image image,bool direct) {
+        Point start=new Point();
+        Motion held=null;
+        image.PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e) {
+            if(puppet==null || (!direct && (Keyboard.Modifiers & ModifierKeys.Shift)==0)) return;
+            e.Handled=true;
+            start=e.GetPosition(image);
+            int part=puppet.Contact(start.X/image.ActualWidth,start.Y/image.ActualHeight);
+            if(part!=0 && image.CaptureMouse()) {
+                held=puppet.pose;
+                held.Hold(part);
+            }
+        };
+        image.MouseMove+=delegate(object sender,MouseEventArgs e) {
+            if(held==null) return;
+            if(e.LeftButton!=MouseButtonState.Pressed) { image.ReleaseMouseCapture(); return; }
+            var delta=e.GetPosition(image)-start;
+            held.Drag(delta.X*1100/image.ActualWidth,delta.Y*1600/image.ActualHeight);
+        };
+        image.PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e) {
+            if(held!=null) { e.Handled=true; image.ReleaseMouseCapture(); }
+        };
+        image.LostMouseCapture+=delegate {
+            if(held!=null) { held.Release(); held=null; }
+        };
+        image.IsVisibleChanged+=delegate { if(!image.IsVisible && image.IsMouseCaptured) image.ReleaseMouseCapture(); };
+    }
+
+    Window axesWindow;
+    void ShowAxes() {
+        if(puppet==null) return;
+        if(axesWindow!=null) { axesWindow.Activate(); return; }
+        var w=Load("Axes");
+        axesWindow=w;
+        w.Owner=pet;
+        var pose=puppet.pose;
+        var image=(Image)w.FindName("Model");
+        image.Source=puppet.image;
+        BindContact(image,true);
+        ((Grid)w.FindName("Header")).MouseLeftButtonDown+=delegate { w.DragMove(); };
+        ((Button)w.FindName("Close")).Click+=delegate { w.Close(); };
+        w.PreviewKeyDown+=delegate(object sender,KeyEventArgs e) { if(e.Key==Key.Escape) w.Close(); };
+        w.Closed+=delegate { pose.Preview=null; axesWindow=null; };
+        var mode=(TextBlock)w.FindName("Mode");
+        var controls=(System.Windows.Controls.Primitives.UniformGrid)w.FindName("Axes");
+        var directions=(System.Windows.Controls.Primitives.UniformGrid)w.FindName("Directions");
+        var sliders=new Slider[9];
+        var values=new double[9];
+        Action<bool> select=manual=>{
+            pose.Preview=manual ? values : null;
+            mode.Text=(puppet.Native?"原生绑定":"兼容模式")+(manual?" · 手动":" · 跟随");
+        };
+        for(int i=0;i<9;i++) {
+            int index=i;
+            var slider=sliders[i]=new Slider();
+            var label=new TextBlock { Text="0%", FontSize=12, Foreground=Ink("#517171"),
+                HorizontalAlignment=HorizontalAlignment.Center };
+            slider.ValueChanged+=delegate {
+                values[index]=slider.Value/100;
+                label.Text=slider.Value.ToString("+0;-0;0")+"%";
+                select(true);
+            };
+            var cell=new StackPanel { VerticalAlignment=VerticalAlignment.Center };
+            cell.Children.Add(slider);
+            cell.Children.Add(label);
+            controls.Children.Add(cell);
+            var button=new Button { Content="↖↑↗←●→↙↓↘"[i].ToString(), FontSize=20, Margin=new Thickness(3),
+                FontFamily=new System.Windows.Media.FontFamily("Segoe UI Symbol"), Padding=new Thickness(0) };
+            if(i==4) { button.Background=Ink("#F5E7C9"); button.Foreground=Ink("#96691F"); }
+            button.Click+=delegate {
+                sliders[0].Value=100*(index%3-1);
+                sliders[1].Value=100*(index/3-1);
+                sliders[2].Value=0;
+                select(true);
+            };
+            directions.Children.Add(button);
+        }
+        Action<bool> reset=manual=>{
+            foreach(var slider in sliders) slider.Value=0;
+            select(manual);
+        };
+        ((Button)w.FindName("Auto")).Click+=delegate { reset(false); };
+        ((Button)w.FindName("Reset")).Click+=delegate { reset(true); };
+        select(false);
+        w.Show();
     }
 
     void CreateTray() {
         var menu = new Forms.ContextMenuStrip();
         visibilityItem = menu.Items.Add("隐藏", null, delegate {
             if (pet.IsVisible) {
+                if(axesWindow!=null) axesWindow.Close();
                 Interrupt();
                 Edit(false);
                 chat.Hide();
@@ -142,7 +240,20 @@ partial class Desktop {
         chat.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
             if (!closing) { e.Cancel = true; chat.Hide(); }
         };
-        P<Canvas>("Figure").MouseLeftButtonDown += delegate {
+        var portrait=P<Image>("Portrait");
+        BindContact(portrait,false);
+        Point? lastBrush=null;
+        portrait.MouseLeave+=delegate { lastBrush=null; };
+        portrait.MouseMove+=delegate(object sender, MouseEventArgs e) {
+            if(!follow || puppet==null || e.LeftButton!=MouseButtonState.Released ||
+               portrait.ActualWidth<=0 || portrait.ActualHeight<=0) { lastBrush=null; return; }
+            var point=e.GetPosition(portrait);
+            var here=new Point(point.X/portrait.ActualWidth,point.Y/portrait.ActualHeight);
+            if(lastBrush.HasValue) puppet.BrushAcross(lastBrush.Value,here);
+            lastBrush=here;
+        };
+        P<Canvas>("Figure").MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
+            if(puppet!=null && (Keyboard.Modifiers & ModifierKeys.Shift)!=0) return;
             var origin = Forms.Cursor.Position;
             pet.DragMove();
             var end = Forms.Cursor.Position;
@@ -280,6 +391,8 @@ partial class Desktop {
         voiceQueue.Clear();
         if (player != null) { if(!smoke) player.Stop(); player = null; }
         levels=null;
+        vowels="";
+        if(puppet!=null) puppet.pose.CloseMouth();
         if (activity == "朗读中" || WaitingVoice) Status("");
     }
     async void Play(byte[] wav) {
@@ -290,7 +403,7 @@ partial class Desktop {
             using (var stream = new MemoryStream(part))
             using (var voice = new SoundPlayer(stream)) {
                 player=voice;
-                levels=Motion.Envelope(part);
+                levels=Motion.Envelope(part,out vowels);
                 voiceStart=clock.Elapsed.TotalSeconds;
                 Status("朗读中");
                 try {
@@ -308,6 +421,8 @@ partial class Desktop {
         }
         greetingVoice=false;
         levels=null;
+        vowels="";
+        if(puppet!=null) puppet.pose.CloseMouth();
         Status("");
     }
     void Dispose() {

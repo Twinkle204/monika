@@ -43,7 +43,157 @@ partial class Desktop {
         encoder.Frames.Add(BitmapFrame.Create(target));
         using (var file = File.Create(Path.Combine(Verification, name + ".png"))) encoder.Save(file);
     }
+    static void CheckVowels() {
+        byte[] sample;
+        using(var buffer=new MemoryStream())
+        using(var wav=new BinaryWriter(buffer)) {
+            wav.Write("RIFF".ToCharArray()); wav.Write(16050); wav.Write("WAVEfmt ".ToCharArray());
+            wav.Write(16); wav.Write((short)1); wav.Write((short)1); wav.Write(48000); wav.Write(96000);
+            wav.Write((short)2); wav.Write((short)16);
+            wav.Write("data".ToCharArray()); wav.Write(16000); wav.Write(new byte[16000]);
+            wav.Write("vowl".ToCharArray()); wav.Write(5); wav.Write("aiueo\0".ToCharArray());
+            sample=buffer.ToArray();
+        }
+        string vowels;
+        var levels=Motion.Envelope(sample,out vowels);
+        if(levels==null || vowels!="aiueo") throw new Exception("vowel timing");
+        var m=new Motion();
+        double[] heights=new double[5];
+        for(int i=0;i<5;i++) {
+            for(int j=0;j<6;j++) m.Step(.033,0,0,"neutral",0,1,vowels[i]);
+            heights[i]=m.Mouth;
+            if((m.Round>.9)!=(i==2 || i==4)) throw new Exception("rounded lips");
+        }
+        if(!(heights[0]>heights[4] && heights[4]>heights[3] && heights[3]>heights[2] && heights[2]>heights[1]))
+            throw new Exception("vowel aperture");
+        sample[sample.Length-10]=255;
+        if(Motion.Envelope(sample,out vowels)==null || vowels!="") throw new Exception("bad timing fallback");
+    }
+
+    static void CheckPerspective(Motion m) {
+        double left=(m.Project(507,620,8)-m.Project(417,620,8)).Length/90;
+        double right=(m.Project(705,620,9)-m.Project(625,620,9)).Length/80;
+        double near=m.Yaw>0?left:right, far=m.Yaw>0?right:left;
+        // The far eye foreshortens continuously. The near eye must not stretch.
+        double turn=Math.Abs(m.Yaw);
+        if(Math.Abs(near-1)>.045 || Math.Abs(far-(1-.13*turn*(1+turn)))>.04)
+            throw new Exception("eye perspective during turn");
+        var a=m.Project(471,620,8);
+        var b=m.Project(662,620,9);
+        if(Math.Abs(a.Y-b.Y)>5 || Math.Abs((a.X+b.X)/2-m.Project(565,854-18*m.Breath,3).X)>15)
+            throw new Exception("eye line / chin drift");
+    }
+
+    static void CheckHeadTurn() {
+        var look=Motion.LookDirection(1700,-384);
+        if(look.Length>1 || look.X<.9 || Math.Abs(look.Y/look.X+.3)>.001)
+            throw new Exception("distant gaze direction");
+
+        // Stress the full rig range even though the mouse now stays inside an ellipse.
+        var m=new Motion();
+        foreach(var target in new[]{new Vector(-1,-1),new Vector(-1,1),new Vector(1,-1),
+                                    new Vector(1,1),new Vector(-1,0),new Vector(1,0),
+                                    new Vector(0,1),new Vector(0,-1),new Vector(0,0)}) {
+            for(int i=0;i<30;i++) {
+                m.Step(1.0/30,target.X,target.Y,"neutral",1,0);
+                CheckPerspective(m);
+            }
+            // Keep visible parallax between the nose and the outer hair.
+            double parallax=m.Project(576,707,3).X-m.Project(239,618,3).X-337;
+            if(target.X!=0 && parallax*target.X<92) throw new Exception("flat head turn");
+        }
+        if(Math.Abs(m.Project(565,620,3).X-565)>4) throw new Exception("head return");
+
+        // Equal slider steps must advance smoothly across both sides of center.
+        for(int pitch=-1;pitch<=1;pitch++) {
+            m=new Motion { Preview=new double[9] };
+            m.Preview[1]=pitch;
+            double nose=0,chin=0;
+            for(int i=-40;i<=40;i++) {
+                m.Preview[0]=i/40.0;
+                for(int j=0;j<40;j++) m.Step(1.0/30,0,0,"neutral",0,0);
+                // Compare the same atlas landmarks at the same breathing phase.
+                m.Breath=0;
+                CheckPerspective(m);
+                double n=m.Project(576,707,3).X, c=m.Project(565,854,3).X;
+                if(i>-40 && (n-nose<1.5 || n-nose>4 || c-chin<1 || c-chin>3))
+                    throw new Exception("discontinuous head sweep");
+                nose=n; chin=c;
+            }
+        }
+    }
+
+    static void CheckAxes() {
+        for(int axis=0;axis<9;axis++) {
+            var m=new Motion { Preview=new double[9] };
+            int layer=axis<3?3:1, y=axis<3?515:axis<6?1020:1360;
+            var rest=m.Project(650,y,layer);
+            m.Preview[axis]=1;
+            for(int i=0;i<45;i++) m.Step(.033,0,0,"neutral",0,0);
+            if((m.Project(650,y,layer)-rest).Length<4)
+                throw new Exception("inactive axis "+axis);
+            if(axis<6 && (m.Project(600,1450,1)-new Point(600,1450)).Length>.1)
+                throw new Exception("lower body moved with upper joint");
+        }
+        var quiet=new Motion();
+        var talking=new Motion();
+        for(int i=0;i<12;i++) {
+            quiet.Step(.033,1,0,"neutral",1,0);
+            talking.Step(.033,1,0,"neutral",1,.9,'a');
+        }
+        if(talking.GazeX>=quiet.GazeX-.2 || talking.Project(559,1040,2).Y<=quiet.Project(559,1040,2).Y+.3)
+            throw new Exception("speech gaze / posture");
+    }
+
+    void CheckInteractions(ContextMenu menu) {
+        var pose=puppet.pose;
+        ((MenuItem)menu.Items[12]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var w=axesWindow;
+        if(w==null || !w.IsVisible || ((Image)w.FindName("Model")).Source!=puppet.image)
+            throw new Exception("axes preview");
+        var directions=(Panel)w.FindName("Directions");
+        var sliders=(Panel)w.FindName("Axes");
+        for(int i=0;i<9;i++) {
+            ((Button)directions.Children[i]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(pose.Preview[0]!=i%3-1 || pose.Preview[1]!=i/3-1) throw new Exception("direction "+i);
+            ((Slider)((Panel)sliders.Children[i]).Children[0]).Value=35;
+            if(Math.Abs(pose.Preview[i]-.35)>.001) throw new Exception("slider "+i);
+        }
+        ((Button)w.FindName("Reset")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(Array.Exists(pose.Preview,x=>x!=0)) throw new Exception("reset axes");
+        ((Button)directions.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for(int i=0;i<26;i++) pose.Step(.033,0,0,"neutral",0,0);
+        puppet.Render();
+        Shot(w,"axes");
+        ((Button)w.FindName("Auto")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(pose.Preview!=null) throw new Exception("auto pose");
+        ((Button)directions.Children[4]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        w.Close();
+        if(axesWindow!=null || pose.Preview!=null) throw new Exception("preview stuck");
+        for(int i=0;i<60;i++) pose.Step(.033,0,0,"neutral",1,0);
+        puppet.Render();
+        if(puppet.Contact(.5,.24)!=1 || puppet.Contact(.41,.43)!=2 || puppet.Contact(.62,.43)!=3 ||
+           puppet.Contact(.5,.91)!=0) throw new Exception("contact zones");
+        for(int part=1;part<=6;part++) {
+            pose.Hold(part);
+            pose.Drag(95,-65);
+            for(int i=0;i<72;i++) pose.Step(.033,0,0,"neutral",1,0);
+            if(part==1 && (pose.Pat<.95 || pose.Open>.05)) throw new Exception("hold pat");
+            if((part==2 || part==3) && (pose.Cheek<.95 || pose.Lid(part+6)>.01))
+                throw new Exception("cheek side");
+            if(part>=4 && Math.Abs(pose.Hair(part))<.5) throw new Exception("hair drag "+part);
+            puppet.Render();
+            SaveImage(puppet.image,"contact"+part);
+            pose.Release();
+            for(int i=0;i<60;i++) pose.Step(.033,0,0,"neutral",1,0);
+            if(pose.Pat>0 || pose.Cheek>0 || Math.Abs(pose.Hair(part))>.2)
+                throw new Exception("release "+part);
+        }
+    }
+
     void CheckRig() {
+        CheckHeadTurn();
+        CheckAxes();
         if(P<Image>("Portrait").Source!=puppet.image || !motion.IsEnabled)
             throw new Exception("missing dynamic portrait");
         var m=new Motion();
@@ -62,7 +212,58 @@ partial class Desktop {
         for(int i=0;i<85;i++) {m.Step(.033,0,0,"neutral",1,0);blink|=m.Open<.05;}
         if(!blink || m.Open<.98 || m.Blush>.01 || m.Mouth>.01) throw new Exception("blink / fade");
         var menu=P<Canvas>("Figure").ContextMenu;
-        if(menu==null || menu.Items.Count!=10) throw new Exception("expression menu");
+        if(menu==null || menu.Items.Count!=13) throw new Exception("expression menu");
+        CheckInteractions(menu);
+        var brush=new Motion();
+        brush.Brush(4,1);
+        brush.Step(.1,0,0,"neutral",0,0);
+        if(brush.Hair(4)<.4 || Math.Abs(brush.Hair(5))>.05) throw new Exception("independent braid");
+        for(int i=0;i<60;i++) brush.Step(.033,0,0,"neutral",0,0);
+        if(Math.Abs(brush.Hair(4))>.1) throw new Exception("braid settling");
+        for(int i=0;i<60;i++) puppet.pose.Step(.033,0,0,"neutral",0,0);
+        puppet.Render();
+        if(puppet.HairAt(.5,.5)!=0 || puppet.HairAt(-.1,1)!=0 ||
+           puppet.HairAt(382.0/1100,1080.0/1600)!=4 || puppet.HairAt(720.0/1100,1080.0/1600)!=5)
+            throw new Exception("hair hit map");
+        puppet.BrushAcross(new Point(.2,.675),new Point(.8,.675));
+        puppet.pose.Step(.1,0,0,"neutral",0,0);
+        if(puppet.pose.Hair(4)<.35 || puppet.pose.Hair(5)<.35) throw new Exception("fast brush");
+        ((MenuItem)menu.Items[10]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        double low=0,high=0;
+        for(int i=0;i<66;i++) {
+            puppet.pose.Step(1.0/30,0,0,"neutral",0,0);
+            low=Math.Min(low,puppet.pose.GazeX);
+            high=Math.Max(high,puppet.pose.GazeX);
+        }
+        if(low>-.5 || high<.5 || Math.Abs(puppet.pose.GazeX)>.01) throw new Exception("shake / return");
+        var pose=puppet.pose;
+        ((MenuItem)menu.Items[11]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        for(int i=0;i<6;i++) pose.Step(1.0/30,0,0,"neutral",0,0);
+        double before=pose.Project(559,620,3).Y;
+        if(pose.GazeY>-.08) throw new Exception("greeting eye lead");
+        pose.Greet();
+        for(int i=0;i<16;i++) pose.Step(1.0/30,0,0,"neutral",0,0);
+        double dipped=pose.Project(559,620,3).Y;
+        if(dipped<before+16 || pose.Happy<.25) throw new Exception("greeting nod");
+        puppet.Render();
+        SaveImage(puppet.image,"greet");
+        for(int i=0;i<58;i++) pose.Step(.033,0,0,"neutral",0,0);
+        if(pose.Happy>.03 || pose.Project(559,620,3).Y>dipped-15) throw new Exception("greeting return");
+        pose.Listening=true;
+        for(int i=0;i<25;i++) pose.Step(.033,0,0,"neutral",0,0);
+        if(pose.Project(669,620,3).Y-pose.Project(449,620,3).Y<9) throw new Exception("listening tilt");
+        pose.Listening=false;
+        for(int i=0;i<30;i++) pose.Step(.033,0,0,"neutral",0,0);
+        puppet.Render();
+        puppet.Touch(.5,.24);
+        for(int i=0;i<13;i++) pose.Step(.033,0,0,"neutral",0,0);
+        if(pose.Pat<.9 || pose.Open>.1) throw new Exception("pat");
+        for(int i=0;i<60;i++) pose.Step(.033,0,0,"neutral",0,0);
+        puppet.Touch(.41,.43);
+        for(int i=0;i<12;i++) pose.Step(.033,0,0,"neutral",0,0);
+        if(pose.Blush<.7 || pose.GazeX>-.1) throw new Exception("cheek");
+        for(int i=0;i<60;i++) pose.Step(.033,0,0,"neutral",0,0);
+        if(pose.Blush>.01 || pose.Cheek!=0) throw new Exception("touch return");
         var gaze=(MenuItem)menu.Items[8];
         var zoom=(MenuItem)menu.Items[9];
         foreach(bool on in new[]{true,false}) {
@@ -206,8 +407,10 @@ partial class Desktop {
         if(testWav!=second || voiceQueue.Count!=0) throw new Exception("missing second audio");
         Play(first);
         Play(second);
+        if(puppet!=null) puppet.pose.Step(.1,0,0,"neutral",0,1,'o');
         Interrupt();
         await Task.Yield();
+        if(vowels!="" || (puppet!=null && puppet.pose.Mouth!=0)) throw new Exception("lip reset");
         if(testWav!=first || voiceQueue.Count!=0 || player!=null) throw new Exception("voice after interrupt");
     }
     void CheckTranslation() {
@@ -254,7 +457,11 @@ partial class Desktop {
                 throw new Exception("Japanese turn "+round);
             using(var buffer=new MemoryStream(testWav))
             using(var audio=new System.Media.SoundPlayer(buffer)) audio.Load();
-            int onset=Array.FindIndex(Motion.Envelope(testWav),x=>x>.05);
+            string track;
+            var envelope=Motion.Envelope(testWav,out track);
+            if(track.IndexOfAny("aiueo".ToCharArray())<0 || Math.Abs(track.Length-envelope.Length)>2)
+                throw new Exception("missing Japanese vowel track "+round);
+            int onset=Array.FindIndex(envelope,x=>x>.05);
             long ready=clock.ElapsedMilliseconds;
             if(onset<0) throw new Exception("silent audio");
             if(round==0) firstSize=testWav.Length;
@@ -342,6 +549,7 @@ partial class Desktop {
     async void RunChecks() {
         try {
             Directory.CreateDirectory(Verification);
+            CheckVowels();
             if (!tray.Visible) throw new Exception("tray");
             visibilityItem.PerformClick();
             if (pet.IsVisible) throw new Exception("hide");
@@ -355,6 +563,14 @@ partial class Desktop {
             P<Border>("Hint").Visibility = Visibility.Collapsed;
             if (HasModel) {
                 await Until(() => puppet!=null,"Live2D model");
+                if(puppet.Native) {
+                    puppet.pose.Preview=new double[]{1,-1,0,0,0,0,0,0,0};
+                    int start=puppet.NativeFrames;
+                    await Until(()=>puppet.NativeFrames>=start+23,"native poses");
+                    SaveImage(puppet.image,"native");
+                    puppet.pose.Preview=null;
+                    await Until(()=>puppet.NativeFrames>=start+56,"native return");
+                }
                 CheckRig();
             } else {
                 foreach(string key in Expressions.Keys) {
@@ -385,7 +601,7 @@ partial class Desktop {
             Send("watch",true);
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
-                (HasModel ? "PASS: Live2D, gaze, turn, hair, blink, " : "PASS: no model, ") +
+                (HasModel ? "PASS: Live2D, 9 axes, pose grid, preview, speech motion, gaze, turn, hair, fast brush, shake, nod, listening, hold, drag, release, blink, " : "PASS: no model, ") + "vowels, lip reset, " +
                 "settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, emotion fade, context switch, mute, bond reset, speech envelope, voice queue, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();

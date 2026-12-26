@@ -23,7 +23,8 @@ if (!smoke) {
   catch { /* All external services are optional. */ }
 }
 const settings = new Settings(dir, base)
-const desktop = spawn(path.join(__dirname, 'bin/Monika.exe'), smoke ? ['--smoke'] : [],
+const desktopArgs = smoke ? ['--smoke'] : process.argv.includes('--preview') ? ['--preview'] : []
+const desktop = spawn(path.join(__dirname, 'bin/Monika.exe'), desktopArgs,
   { stdio: ['pipe', 'pipe', 'inherit'] })
 desktop.on('error', e => { report('桌面启动', e); process.exit(1) })
 desktop.stdin.on('error', () => {})
@@ -68,9 +69,18 @@ function configure(initial) {
   company.publish()
 }
 
+let rig
 async function dispatch(message) {
   const { action, value } = message
   switch (action) {
+    case 'pose':
+      try { send('geometry', rig.update(value)) }
+      catch {
+        rig?.close()
+        rig = null
+        send('geometry', null)
+      }
+      return
     case 'pulse':
       if (smoke) company.due = 0
       return company.tick(value === true && !conversation.active && !conversation.speaking && !watcher.enabled && !probe,
@@ -158,6 +168,7 @@ input.on('line', line => {
   catch { warn('操作', new Notice('无法读取界面消息')) }
 })
 desktop.on('close', code => {
+  rig?.close()
   company?.reset()
   probe?.abort()
   conversation.stop()
@@ -170,7 +181,9 @@ desktop.on('close', code => {
   process.exit(code ?? 1)
 })
 configure(true)
-loadModel().then(model => { if (model) send('model', model) }).catch(error => {
+loadModel(undefined, native => { rig = native }).then(model => {
+  if (model) send('model', rig ? { ...model, meshes: rig.meshes, rest: rig.rest } : model)
+}).catch(error => {
   report('Live2D', error)
   send('model', null)
 })
