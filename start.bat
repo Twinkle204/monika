@@ -1,6 +1,8 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if /i "%~1"=="--classic" set "MONIKA_PET_MODEL=classic"
+if /i "%~1"=="--pro" set "MONIKA_PET_MODEL=pro"
 if /i not "%~1"=="--smoke" if not exist ".env" copy /Y ".env.example" ".env" >nul
 cd renderer
 where node >nul 2>&1 || goto neednode

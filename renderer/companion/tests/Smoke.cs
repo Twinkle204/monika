@@ -145,7 +145,15 @@ partial class Desktop {
             throw new Exception("speech gaze / posture");
     }
 
-    void CheckInteractions(ContextMenu menu) {
+    async Task RenderTestFrame() {
+        if(!puppet.Pro) { puppet.Render(); return; }
+        int before=puppet.NativeFrames;
+        awaitingGeometry=true;
+        Send("pose",puppet.pose.Parameters(true));
+        await Until(()=>puppet!=null && puppet.Pro && puppet.NativeFrames>before,"Pro frame");
+    }
+
+    async Task CheckInteractions(ContextMenu menu) {
         var pose=puppet.pose;
         ((MenuItem)menu.Items[12]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var w=axesWindow;
@@ -163,7 +171,7 @@ partial class Desktop {
         if(Array.Exists(pose.Preview,x=>x!=0)) throw new Exception("reset axes");
         ((Button)directions.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         for(int i=0;i<26;i++) pose.Step(.033,0,0,"neutral",0,0);
-        puppet.Render();
+        await RenderTestFrame();
         Shot(w,"axes");
         ((Button)w.FindName("Auto")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(pose.Preview!=null) throw new Exception("auto pose");
@@ -171,7 +179,7 @@ partial class Desktop {
         w.Close();
         if(axesWindow!=null || pose.Preview!=null) throw new Exception("preview stuck");
         for(int i=0;i<60;i++) pose.Step(.033,0,0,"neutral",1,0);
-        puppet.Render();
+        await RenderTestFrame();
         if(puppet.Contact(.5,.24)!=1 || puppet.Contact(.41,.43)!=2 || puppet.Contact(.62,.43)!=3 ||
            puppet.Contact(.5,.91)!=0) throw new Exception("contact zones");
         for(int part=1;part<=6;part++) {
@@ -182,7 +190,7 @@ partial class Desktop {
             if((part==2 || part==3) && (pose.Cheek<.95 || pose.Lid(part+6)>.01))
                 throw new Exception("cheek side");
             if(part>=4 && Math.Abs(pose.Hair(part))<.5) throw new Exception("hair drag "+part);
-            puppet.Render();
+            await RenderTestFrame();
             SaveImage(puppet.image,"contact"+part);
             pose.Release();
             for(int i=0;i<60;i++) pose.Step(.033,0,0,"neutral",1,0);
@@ -191,11 +199,13 @@ partial class Desktop {
         }
     }
 
-    void CheckRig() {
+    async Task CheckRig() {
         CheckHeadTurn();
         CheckAxes();
         if(P<Image>("Portrait").Source!=puppet.image || !motion.IsEnabled)
             throw new Exception("missing dynamic portrait");
+        motion.Stop();
+        await Until(()=>!awaitingGeometry,"last pose");
         var m=new Motion();
         var start=m.Project(565,620,3);
         m.Step(.05,1,-1,"neutral",1,0);
@@ -213,7 +223,7 @@ partial class Desktop {
         if(!blink || m.Open<.98 || m.Blush>.01 || m.Mouth>.01) throw new Exception("blink / fade");
         var menu=P<Canvas>("Figure").ContextMenu;
         if(menu==null || menu.Items.Count!=13) throw new Exception("expression menu");
-        CheckInteractions(menu);
+        await CheckInteractions(menu);
         var brush=new Motion();
         brush.Brush(4,1);
         brush.Step(.1,0,0,"neutral",0,0);
@@ -221,7 +231,7 @@ partial class Desktop {
         for(int i=0;i<60;i++) brush.Step(.033,0,0,"neutral",0,0);
         if(Math.Abs(brush.Hair(4))>.1) throw new Exception("braid settling");
         for(int i=0;i<60;i++) puppet.pose.Step(.033,0,0,"neutral",0,0);
-        puppet.Render();
+        await RenderTestFrame();
         if(puppet.HairAt(.5,.5)!=0 || puppet.HairAt(-.1,1)!=0 ||
            puppet.HairAt(382.0/1100,1080.0/1600)!=4 || puppet.HairAt(720.0/1100,1080.0/1600)!=5)
             throw new Exception("hair hit map");
@@ -245,7 +255,7 @@ partial class Desktop {
         for(int i=0;i<16;i++) pose.Step(1.0/30,0,0,"neutral",0,0);
         double dipped=pose.Project(559,620,3).Y;
         if(dipped<before+16 || pose.Happy<.25) throw new Exception("greeting nod");
-        puppet.Render();
+        await RenderTestFrame();
         SaveImage(puppet.image,"greet");
         for(int i=0;i<58;i++) pose.Step(.033,0,0,"neutral",0,0);
         if(pose.Happy>.03 || pose.Project(559,620,3).Y>dipped-15) throw new Exception("greeting return");
@@ -254,7 +264,7 @@ partial class Desktop {
         if(pose.Project(669,620,3).Y-pose.Project(449,620,3).Y<9) throw new Exception("listening tilt");
         pose.Listening=false;
         for(int i=0;i<30;i++) pose.Step(.033,0,0,"neutral",0,0);
-        puppet.Render();
+        await RenderTestFrame();
         puppet.Touch(.5,.24);
         for(int i=0;i<13;i++) pose.Step(.033,0,0,"neutral",0,0);
         if(pose.Pat<.9 || pose.Open>.1) throw new Exception("pat");
@@ -276,18 +286,23 @@ partial class Desktop {
         }
         ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         if(emotion!="shy") throw new Exception("expression menu selection");
-        motion.Stop();
         foreach(string key in Expressions.Keys) {
             Pose(key,1);
             for(int i=0;i<20;i++) puppet.pose.Step(.031,0,0,emotion,intensity,0);
-            puppet.Render();
+            await RenderTestFrame();
             Shot(pet,key);
             SaveImage(puppet.image,key+"-rig");
         }
         for(int side=-1;side<=1;side+=2) {
             for(int i=0;i<24;i++) puppet.pose.Step(.03,side,-side,"neutral",1,0);
-            puppet.Render();
+            await RenderTestFrame();
             SaveImage(puppet.image,side<0?"left":"right");
+        }
+        if(puppet.Pro) {
+            for(int i=0;i<18;i++) pose.Step(.033,0,0,"neutral",0,.95,'a');
+            await RenderTestFrame();
+            SaveImage(puppet.image,"pro-talk");
+            pose.CloseMouth();
         }
         motion.Start();
     }
@@ -571,7 +586,14 @@ partial class Desktop {
                     puppet.pose.Preview=null;
                     await Until(()=>puppet.NativeFrames>=start+56,"native return");
                 }
-                CheckRig();
+                await CheckRig();
+                if(modelItem!=null && puppet.Pro) {
+                    modelItem.PerformClick();
+                    await Until(()=>puppet!=null && !puppet.Pro && puppet.NativeFrames>=3,"return to original rig");
+                    SaveImage(puppet.image,"original-backup");
+                    modelItem.PerformClick();
+                    await Until(()=>puppet!=null && puppet.Pro && puppet.NativeFrames>=3,"restore Pro");
+                }
             } else {
                 foreach(string key in Expressions.Keys) {
                     Pose(key,1);
@@ -601,7 +623,7 @@ partial class Desktop {
             Send("watch",true);
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
-                (HasModel ? "PASS: Live2D, 9 axes, pose grid, preview, speech motion, gaze, turn, hair, fast brush, shake, nod, listening, hold, drag, release, blink, " : "PASS: no model, ") + "vowels, lip reset, " +
+                (HasModel ? "PASS: Live2D " + (puppet.Pro?"Pro R08":"Classic") + ", 9 axes, pose grid, preview, speech motion, gaze, turn, hair, fast brush, shake, nod, listening, hold, drag, release, blink, " : "PASS: no model, ") + "vowels, lip reset, " +
                 "settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, emotion fade, context switch, mute, bond reset, speech envelope, voice queue, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();

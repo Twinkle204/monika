@@ -31,7 +31,8 @@ partial class Desktop {
         {"neutral","(・ω・)"}, {"happy","(＾▽＾)"}, {"shy","(〃ω〃)"}, {"worried","(・_・;)"},
         {"sad","(；ω；)"}, {"surprised","(°Ｏ°)"}, {"thinking","(・_・)？"}
     };
-    static readonly bool HasModel = File.Exists(Path.Combine(Root, "assets/models/Monica/Monica.model3.json"));
+    static readonly bool HasModel = File.Exists(Path.Combine(Root, "assets/models/Monica/Monica.model3.json")) ||
+        File.Exists(Path.Combine(Root,"assets/models/MonicaPro/MonicaPro_transbrow.model3.json"));
     Brush face;
     readonly DispatcherTimer hintTimer = new DispatcherTimer { Interval=TimeSpan.FromSeconds(5) };
     readonly DispatcherTimer motion = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(75) };
@@ -157,6 +158,10 @@ partial class Desktop {
                             return;
                         }
                         try {
+                            if(data.StartsWith("@",StringComparison.Ordinal)) {
+                                if(puppet!=null && puppet.Pro) Receive("geometry",data.Substring(1));
+                                return;
+                            }
                             var line = (Map)Json.DeserializeObject(data);
                             if(line.ContainsKey("id") && Convert.ToInt32(line["id"])!=turnId) return;
                             Receive((string)line["event"], line["value"]);
@@ -205,7 +210,10 @@ partial class Desktop {
             case "model":
                 try {
                     UseModel(Json.ConvertToType<Puppet.Model>(value));
-                } catch(Exception e) { StaticPortrait(e); }
+                } catch(Exception e) {
+                    if(!smoke && v!=null && v.ContainsKey("textures")) SwitchModel(false,false);
+                    else StaticPortrait(e);
+                }
                 break;
             case "geometry":
                 if(puppet==null || !puppet.Native || !awaitingGeometry) break;
@@ -306,8 +314,17 @@ partial class Desktop {
 
     void UseModel(Puppet.Model model) {
         if(model==null) throw new InvalidDataException("No Cubism geometry");
-        puppet=new Puppet(Path.Combine(Root,"assets/models/Monica"),model,576);
+        puppet=new Puppet(Path.Combine(Root,"assets/models",model.textures==null?"Monica":"MonicaPro"),model,576);
+        awaitingGeometry=false;
         puppet.Render(model.rest);
+        if(modelItem!=null) {
+            modelItem.Text=puppet.Pro ? "切回原版模型" : "切换到 Pro R08";
+            modelItem.Enabled=true;
+        }
+        if(rememberPro.HasValue) {
+            if(rememberPro.Value==puppet.Pro) Send("rememberModel",puppet.Pro?"pro":"classic");
+            rememberPro=null;
+        }
         P<Border>("TextPet").Visibility=Visibility.Collapsed;
         var body=P<Image>("Portrait");
         body.Source=puppet.image;
@@ -328,6 +345,7 @@ partial class Desktop {
     void StaticPortrait(Exception error) {
         if(smoke) { Fail(error); return; }
         Log("Live2D 回退到静态立绘 "+error.GetType().Name);
+        if(modelItem!=null) modelItem.Enabled=false;
         if(axesWindow!=null) axesWindow.Close();
         puppet=null;
         motion.Interval=TimeSpan.FromMilliseconds(75);
@@ -339,7 +357,19 @@ partial class Desktop {
     }
 
     bool awaitingGeometry;
+    bool? rememberPro;
+    void SwitchModel(bool pro,bool remember) {
+        motion.Stop();
+        awaitingGeometry=false;
+        if(modelItem!=null) modelItem.Enabled=false;
+        if(axesWindow!=null) axesWindow.Close();
+        puppet=null;
+        rememberPro=remember?(bool?)pro:null;
+        if(!remember) Hint("Pro 模型加载异常，正在恢复旧版");
+        Send("switchModel",pro?"pro":"classic");
+    }
     void UseCompatibilityRig() {
+        if(puppet.Pro) { SwitchModel(false,false); return; }
         awaitingGeometry=false;
         puppet.Fallback();
         if(axesWindow!=null) ((TextBlock)axesWindow.FindName("Mode")).Text="兼容模式";
@@ -378,7 +408,7 @@ partial class Desktop {
             lastFrame=t;
             if(puppet.Native) {
                 awaitingGeometry=true;
-                Send("pose",puppet.pose.Parameters());
+                Send("pose",puppet.pose.Parameters(puppet.Pro));
             } else puppet.Render();
         } catch(Exception e) { StaticPortrait(e); }
     }

@@ -16,7 +16,7 @@ sealed class Motion {
         public double X { get { return x.x; } }
         public double Y { get { return y.x; } }
         public double Z { get { return z.x; } }
-        double sx,cx,sy,cy,sz,cz;
+        double sx,cx=1,sy,cy=1,sz,cz=1;
         public void Move(double yaw,double pitch,double roll,double frequency,double dt) {
             x.Move(yaw,frequency,.86,dt);
             y.Move(pitch,frequency,.86,dt);
@@ -141,11 +141,35 @@ sealed class Motion {
     }
 
     // Cubism's positive vertical and roll axes point opposite to screen space.
-    public double[] Parameters() {
+    public double[] Parameters(bool pro=false) {
+        if(pro) {
+            double sad=Unit(Sad+.72*Worried);
+            double form=.61*Happy+.19*Shy+.46*Pat-.76*sad-.25*Shock+(LipWidth-1)/.58;
+            double brow=.16*Happy-.27*Shy-.42*sad+.78*Shock;
+            return new[] { 30*Limit(head.x), -30*Limit(nod.x), -30*Limit(tilt.x),
+                10*chest.X, -10*chest.Y, -10*chest.Z,
+                Breath, Lid(8), Lid(9), Mouth, Limit(form), .74*GazeX, -.63*GazeY,
+                Blush, Unit(Happy+Pat), brow, sad, Shock, Thinking, Pat };
+        }
         return new[] { 30*Limit(head.x), -30*Limit(nod.x), -30*Limit(tilt.x),
             10*chest.X, -10*chest.Y, -10*chest.Z, 10*waist.X, -10*waist.Y, -10*waist.Z,
             Breath, Lid(8), Lid(9), Mouth, (LipWidth-1)/.26, GazeX, -GazeY,
             Hair(4), Hair(5), Hair(6) };
+    }
+
+    // Pro already drives both hair joints in Cubism. Add only deliberate touches.
+    public Point ProPoint(double x, double y, double restY, int hair) {
+        var offset=waist.Offset(x-550,y,1540,118)*Smooth((1600-restY)/270);
+        if(hair>=4) {
+            var spring=hair==4 ? leftEnd : hair==5 ? rightEnd : tip;
+            double influence=hair==6 ? Smooth((236-restY)/125) : Smooth((restY-1010)/231);
+            if(hair==strand || time-spring.lastBrush<.68) {
+                double swing=time-spring.lastBrush<.68 ? Hair(hair) : (hair==strand ? pullX.x : 0);
+                offset.X+=influence*swing*(hair==6?29:48);
+                if(hair==strand) offset.Y+=influence*pullY.x*(hair==6?21:37);
+            }
+        }
+        return new Point(x+offset.X,y+offset.Y);
     }
 
     public void Step(double dt, double x, double y, string mood, double strength, double voice, char vowel='-') {

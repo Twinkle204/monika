@@ -1,6 +1,6 @@
 {
   "name": "monika-companion",
-  "version": "0.7.0-dev.7",
+  "version": "0.7.0",
   "private": true,
   "description": "Windows WPF 桌面伴侣与本地 Node.js 服务",
   "engines": { "node": ">=22.12.0" },

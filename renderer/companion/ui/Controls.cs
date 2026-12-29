@@ -13,7 +13,7 @@ using Drawing = System.Drawing;
 
 partial class Desktop {
     Forms.NotifyIcon tray;
-    Forms.ToolStripItem visibilityItem, watchItem;
+    Forms.ToolStripItem visibilityItem, watchItem, modelItem;
     IntPtr hwnd;
     int pttKey, turnId;
     bool keysInitialized;
@@ -110,7 +110,7 @@ partial class Desktop {
         var values=new double[9];
         Action<bool> select=manual=>{
             pose.Preview=manual ? values : null;
-            mode.Text=(puppet.Native?"原生绑定":"兼容模式")+(manual?" · 手动":" · 跟随");
+            mode.Text=(puppet.Pro?"Pro R08":puppet.Native?"原生绑定":"兼容模式")+(manual?" · 手动":" · 跟随");
         };
         for(int i=0;i<9;i++) {
             int index=i;
@@ -164,6 +164,11 @@ partial class Desktop {
         menu.Items.Add("打断当前任务", null, delegate { Interrupt(); });
         BindCompany(menu);
         menu.Items.Add("设置中心", null, delegate { Edit(true); });
+        if(File.Exists(Path.Combine(Root,"assets/models/Monica/Monica.model3.json")) &&
+           File.Exists(Path.Combine(Root,"assets/models/MonicaPro/MonicaPro_transbrow.model3.json"))) {
+            modelItem=menu.Items.Add("加载模型中…",null,delegate { SwitchModel(!puppet.Pro,true); });
+            modelItem.Enabled=false;
+        }
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("退出", null, delegate { Application.Current.Shutdown(); });
         string iconPath=Path.Combine(Folder, "../resources/tray.png");

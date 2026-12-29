@@ -14,6 +14,7 @@ const { Initiative } = require('./services/initiative.cjs')
 const { testConnection } = require('./services/dialogue.cjs')
 const { Watcher } = require('./services/screen.cjs')
 const { loadModel } = require('./services/model.cjs')
+const { loadPro } = require('./services/pro.cjs')
 
 const smoke = process.argv.includes('--smoke')
 const dir = path.join(root, smoke ? '.tmp/verification/test-data/' + process.pid + '-' + Date.now() : 'data')
@@ -69,13 +70,23 @@ function configure(initial) {
   company.publish()
 }
 
+const selection = path.join(dir, 'model.txt')
 let rig
 async function dispatch(message) {
   const { action, value } = message
   switch (action) {
+    case 'switchModel':
+      return openModel(value === 'classic')
+    case 'rememberModel':
+      fs.writeFileSync(selection, value === 'classic' ? 'classic' : 'pro')
+      return
     case 'pose':
-      try { send('geometry', rig.update(value)) }
-      catch {
+      try {
+        const frame = rig.update(value)
+        // Large Pro frames contain only base64; skip the JSON round trip.
+        if (rig.model) desktop.stdin.write('@' + frame + '\n')
+        else send('geometry', frame)
+      } catch {
         rig?.close()
         rig = null
         send('geometry', null)
@@ -180,10 +191,33 @@ desktop.on('close', code => {
   }
   process.exit(code ?? 1)
 })
+async function openModel(classic) {
+  const assets = path.join(root, 'assets')
+  rig?.close()
+  rig = null
+  const proInstalled = fs.existsSync(path.join(assets, 'models/MonicaPro/MonicaPro_transbrow.model3.json'))
+  if (!classic && proInstalled) {
+    try {
+      rig = await loadPro(assets)
+      send('model', rig.model)
+      return
+    } catch (error) {
+      report('Monica Pro', error)
+      send('notice', 'Pro 模型加载失败，正在切回原版')
+    }
+  }
+  try {
+    const model = await loadModel(assets, native => { rig = native })
+    if (model) send('model', rig ? { ...model, meshes: rig.meshes, rest: rig.rest } : model)
+    else if (classic || proInstalled) send('model', null)
+  } catch (error) {
+    report('Live2D', error)
+    send('model', null)
+  }
+}
 configure(true)
-loadModel(undefined, native => { rig = native }).then(model => {
-  if (model) send('model', rig ? { ...model, meshes: rig.meshes, rest: rig.rest } : model)
-}).catch(error => {
-  report('Live2D', error)
-  send('model', null)
-})
+let preferred = process.argv.includes('--classic') ? 'classic' : process.env.MONIKA_PET_MODEL
+if (!preferred && fs.existsSync(selection)) {
+  try { preferred = fs.readFileSync(selection, 'utf8').trim() } catch { /* Use the installed model. */ }
+}
+openModel(preferred === 'classic' && fs.existsSync(path.join(root,'assets/models/Monica/Monica.model3.json')))

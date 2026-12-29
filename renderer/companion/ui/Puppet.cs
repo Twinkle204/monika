@@ -31,12 +31,19 @@ sealed class Puppet {
         }
     }
     public sealed class Model {
+        public string[] textures { get; set; }
         public string atlas { get; set; }
         public Part[] parts { get; set; }
         public Mesh[] meshes { get; set; }
         public string rest { get; set; }
     }
     public sealed class Mesh {
+        public string role { get; set; }
+        public int page { get; set; }
+        public int mask { get; set; }
+        public int[] tone { get; set; }
+        public byte[] clip;
+        public int hair;
         public int cols { get; set; }
         public int rows { get; set; }
         public int offset { get; set; }
@@ -48,16 +55,50 @@ sealed class Puppet {
     sealed class Texture {
         public readonly int w,h;
         public readonly uint[] pixels;
-        public Texture(string file, bool downsample=false) {
+        public Texture(string file, bool downsample=false, int decodeWidth=0) {
             BitmapSource src;
-            using(var stream=File.OpenRead(file))
-                src=BitmapFrame.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+            using(var stream=File.OpenRead(file)) {
+                if(decodeWidth==0)
+                    src=BitmapFrame.Create(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+                else {
+                    var bmp=new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CreateOptions=BitmapCreateOptions.IgnoreColorProfile;
+                    bmp.CacheOption=BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth=decodeWidth;
+                    bmp.StreamSource=stream;
+                    bmp.EndInit();
+                    src=bmp;
+                }
+            }
             src=new FormatConvertedBitmap(src,PixelFormats.Pbgra32,null,0);
             if(downsample) src=new TransformedBitmap(src,new ScaleTransform(.5,.5));
             w=src.PixelWidth; h=src.PixelHeight;
             pixels=new uint[w*h];src.CopyPixels(pixels,4*w,0);
         }
         public Texture(int width,int height) {w=width; h=height; pixels=new uint[w*h];}
+        // Grade only the braid's isolated atlas rectangle, before filtering the material.
+        public void Tone(Mesh mesh) {
+            int x0=w,y0=h,x1=0,y1=0;
+            for(int j=0;j<mesh.uv.Length;j+=2) {
+                double u=mesh.uv[j]*w,v=mesh.uv[j+1]*h;
+                x0=Math.Min(x0,(int)u); y0=Math.Min(y0,(int)v);
+                x1=Math.Max(x1,(int)Math.Ceiling(u)); y1=Math.Max(y1,(int)Math.Ceiling(v));
+            }
+            for(int y=y0;y<y1;y++) for(int x=x0;x<x1;x++) {
+                int k=y*w+x;
+                uint c=pixels[k]; int a=(int)(c>>24);
+                if(a==0) continue;
+                int index=3*((int)(c>>16&255)*255/a);
+                uint result=c&0xff000000;
+                for(int channel=0;channel<3;channel++) {
+                    int shift=16-channel*8;
+                    int value=(int)(c>>shift&255)+mesh.tone[index+channel]*a/255;
+                    result|=(uint)Math.Max(0,Math.Min(a,value))<<shift;
+                }
+                pixels[k]=result;
+            }
+        }
         const uint rb=0x00ff00ff;
         static uint Mix(uint a,uint b,uint t) {
             uint u=256-t;
@@ -80,6 +121,10 @@ sealed class Puppet {
     public readonly Motion pose=new Motion();
     public readonly WriteableBitmap image;
     readonly Texture atlas, eyes=new Texture(420,260), lipBase=new Texture(420,260);
+    readonly Texture[] pages;
+    readonly float[] restPose;
+    readonly Point[] contacts=new Point[3];
+    public bool Pro { get { return pages!=null; } }
     readonly Texture collar=new Texture(260,235);
     readonly Texture ear=new Texture(70,104);
     readonly Point neckStart,neckEnd,chin;
@@ -106,7 +151,6 @@ sealed class Puppet {
             double r=(x-216)*(x-216)/1521.0+(y-214)*(y-214)/196.0;
             if(r<1) lipBase.pixels[y*420+x]=Texture.Fade(0xfffbe0d7,(uint)(256*Math.Min(1,(1-r)*5)));
         }
-        atlas=new Texture(Path.Combine(dir,model.atlas),size<=800);
         parts=model.parts;
         meshes=model.meshes;
         if(meshes!=null) {
@@ -119,6 +163,20 @@ sealed class Puppet {
             vertices=new Vertex[max];
             Native=true;
         }
+        if(model.textures!=null) {
+            pages=Array.ConvertAll(model.textures, file=>new Texture(Path.Combine(dir,file),true,1024));
+            restPose=new float[geometry.Length];
+            Buffer.BlockCopy(Convert.FromBase64String(model.rest),0,restPose,0,restPose.Length*4);
+            foreach(var mesh in meshes) {
+                if(mesh.mask>=0) meshes[mesh.mask].clip=new byte[pixels.Length];
+                if(mesh.tone!=null) pages[mesh.page].Tone(mesh);
+                if(mesh.role=="ponytail_R") mesh.hair=4;
+                if(mesh.role=="ponytail_L") mesh.hair=5;
+                if(mesh.role=="front_hair") mesh.hair=6;
+            }
+            return;
+        }
+        atlas=new Texture(Path.Combine(dir,model.atlas),size<=800);
         string[] expected={"01_Uniform","02_Bow","03_Head","04_Braid_R","05_Braid_L","06_Ahoge","07_MouthOpen","08_EyeOpen_R","09_EyeOpen_L"};
         for(int i=0;i<expected.Length;i++)
             if(parts[i].name!=expected[i]) throw new InvalidDataException("Monica part order");
@@ -298,7 +356,7 @@ sealed class Puppet {
         }
     }
     // Scan each triangle with half-open edges to avoid seams on shared pixels.
-    void Triangle(Vertex a,Vertex b,Vertex c,Texture tex,uint alpha,int layer) {
+    void Triangle(Vertex a,Vertex b,Vertex c,Texture tex,uint alpha,int layer,Mesh mesh=null) {
         Vertex t;
         if(a.y>b.y) {t=a;a=b;b=t;}
         if(b.y>c.y) {t=b;b=c;c=t;}
@@ -319,6 +377,11 @@ sealed class Puppet {
             int k=y*width+left;
             for(int x=left;x<right;x++,k++,u+=du,v+=dv) {
                 uint color=tex.Sample(u,v);
+                if(mesh!=null) {
+                    if(mesh.clip!=null) {mesh.clip[k]=(byte)(color>>24); continue;}
+                    if(mesh.mask>=0) color=Texture.Fade(color,(uint)(meshes[mesh.mask].clip[k]+1));
+                    if((color>>24)>64 && alpha>64) hairHits[k]=(byte)(layer==6 && y>height*.145 ? 0 : layer);
+                }
                 if(tex==atlas && layer==1 && u>=neckStart.X && u<neckEnd.X &&
                    v>=neckStart.Y && v<neckEnd.Y && (color>>24)>160) {
                     // Outside the neck only the navy ruffle covers the back hair.
@@ -327,7 +390,7 @@ sealed class Puppet {
                 }
                 if(tex==atlas && layer==3) color=HeadPixel(color,u,v,hairHits[k]==1);
                 if(alpha<256) color=Texture.Fade(color,alpha);
-                if(layer>=4 && layer<=6 && (color>>24)>64) hairHits[k]=(byte)layer;
+                if(mesh==null && layer>=4 && layer<=6 && (color>>24)>64) hairHits[k]=(byte)layer;
                 pixels[k]=Texture.Over(color,pixels[k]);
             }
         }
@@ -352,6 +415,7 @@ sealed class Puppet {
         }
     }
     Point Landmark(double x,double y) {
+        if(Pro) return contacts[y<500 ? 0 : x<550 ? 1 : 2];
         if(!nativeFrame) return pose.Project(x,y-15*pose.Breath,3);
         var r=parts[2].frames[1].xy;
         return pose.Overlay(Surface(3,(x-r[2])/(r[0]-r[2]),(y-r[3])/(r[7]-r[3])),x,y,3);
@@ -379,6 +443,35 @@ sealed class Puppet {
         if(part!=0) { pose.Hold(part);pose.Release(); }
     }
     public void Fallback() { Native=false; Render(); }
+    void DrawPro() {
+        int cheek=1;
+        foreach(var mesh in meshes) {
+            int start=mesh.offset;
+            uint alpha=(uint)(geometry[start]*256+.5);
+            if(mesh.clip!=null) {
+                Array.Clear(mesh.clip,0,mesh.clip.Length);
+            } else if(alpha==0 && mesh.role!="cheek_blush") continue;
+            Texture tex=pages[mesh.page];
+            var uv=mesh.uv;
+            int anchor=mesh.role=="face_base" ? 0 : mesh.role=="cheek_blush" ? cheek++ : -1;
+            double nearest=double.MaxValue;
+            for(int j=0;j<uv.Length;j+=2) {
+                int n=start+1+j;
+                var p=pose.ProPoint(geometry[n],geometry[n+1],restPose[n+1],mesh.hair);
+                if(anchor>=0) {
+                    double dx=restPose[n]-(anchor==0?550:anchor==1?450:680);
+                    double dy=restPose[n+1]-(anchor==0?389:690);
+                    if(dx*dx+dy*dy<nearest) {nearest=dx*dx+dy*dy;contacts[anchor]=p;}
+                }
+                vertices[j/2]=new Vertex {x=p.X*scale-.5,y=p.Y*scale-.5,
+                    u=uv[j]*tex.w-.5,v=uv[j+1]*tex.h-.5};
+            }
+            if(alpha==0 && mesh.clip==null) continue;
+            int[] ix=mesh.indices;
+            for(int j=0;j<ix.Length;j+=3)
+                Triangle(vertices[ix[j]],vertices[ix[j+1]],vertices[ix[j+2]],tex,alpha,mesh.hair,mesh);
+        }
+    }
     public void Render(string frame=null) {
         nativeFrame=frame!=null && Native;
         if(nativeFrame) {
@@ -389,6 +482,11 @@ sealed class Puppet {
         }
         Array.Clear(pixels,0,pixels.Length);
         Array.Clear(hairHits,0,hairHits.Length);
+        if(Pro) {
+            DrawPro();
+            image.WritePixels(new Int32Rect(0,0,width,height),pixels,4*width,0);
+            return;
+        }
         if(nativeFrame) DrawMesh(0,geometry[0]);
         for(int n=1;n<=9;n++) {
             double amount=n>=8 ? pose.Lid(n) : n==7 ? pose.Mouth : 1;
