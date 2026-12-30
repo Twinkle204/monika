@@ -1,0 +1,70 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="莫妮卡 · 助手与设置" Width="820" Height="650" WindowStyle="None" ResizeMode="NoResize"
+ AllowsTransparency="True" Background="Transparent" Topmost="True" WindowStartupLocation="CenterScreen"
+ FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#213F48" UseLayoutRounding="True"
+ TextOptions.TextFormattingMode="Display">
+ <Border Margin="9" CornerRadius="19" BorderThickness="1" BorderBrush="#D7D6C9" Background="#FBFAF5">
+  <Border.Effect><DropShadowEffect BlurRadius="13" ShadowDepth="2" Opacity=".22"/></Border.Effect>
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="192"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Border Background="#EEF1E9" CornerRadius="18,0,0,18" Padding="14,0">
+    <DockPanel>
+     <StackPanel Name="Brand" DockPanel.Dock="Top" Orientation="Horizontal" Height="82" Margin="6,0" Background="Transparent">
+      <Ellipse Name="Avatar" Width="42" Height="42" Stroke="#CEAA69" StrokeThickness="1.3"/>
+      <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+       <TextBlock FontSize="17" FontWeight="SemiBold">莫妮卡 <Run Foreground="#B18339" FontSize="13">✦</Run></TextBlock>
+       <TextBlock Name="CenterState" Foreground="#52716F" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" MaxWidth="98" HorizontalAlignment="Left"/>
+      </StackPanel>
+     </StackPanel>
+     <Border DockPanel.Dock="Top" CornerRadius="11" Background="#DEE7DD" Padding="3" Margin="0,0,0,12">
+      <UniformGrid Columns="2">
+       <RadioButton Name="AssistantTab" GroupName="Area" Style="{StaticResource SectionTab}" Content="助手" IsChecked="True"/>
+       <RadioButton Name="SettingsTab" GroupName="Area" Style="{StaticResource SectionTab}" Content="设置"/>
+      </UniformGrid>
+     </Border>
+     <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="#D8E2D7" Height="66">
+      <Button Name="ReturnChat" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="14,9">
+       <TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE72B;</Run>　返回聊天</TextBlock>
+      </Button>
+     </Border>
+     <Grid>
+     <ListBox Name="Nav" ItemContainerStyle="{StaticResource NavigationItem}" BorderThickness="0" Background="Transparent" SelectedIndex="0"
+       ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE787;</Run>　今日安排</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE9D5;</Run>　全部待办</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xEA8F;</Run>　定时提醒</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE916;</Run>　专注陪伴</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE9D2;</Run>　学习记录</TextBlock></ListBoxItem>
+     </ListBox>
+     <ListBox Name="Categories" Visibility="Collapsed" ItemContainerStyle="{StaticResource NavigationItem}" BorderThickness="0" Background="Transparent" SelectedIndex="0"
+       ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE7F4;</Run>　桌宠与快捷键</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE8BD;</Run>　对话模型</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE767;</Run>　语音</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE72E;</Run>　隐私与屏幕</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE8F1;</Run>　记忆管理</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xE899;</Run>　自主陪伴</TextBlock></ListBoxItem>
+      <ListBoxItem><TextBlock><Run FontFamily="Segoe MDL2 Assets">&#xEB51;</Run>　情感互动</TextBlock></ListBoxItem>
+     </ListBox>
+     </Grid>
+    </DockPanel>
+   </Border>
+   <Grid Grid.Column="1">
+    <Grid.RowDefinitions><RowDefinition Height="82"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Name="CenterHeader" Margin="26,0,17,0" Background="Transparent">
+     <Button Name="CloseCenter" DockPanel.Dock="Right" Style="{StaticResource CloseButton}" ToolTip="关闭窗口"/>
+     <StackPanel Name="New" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,12,0">
+      <Button Name="AddTask" Content="＋ 新建待办" Padding="13,8" Margin="0,0,8,0" Background="#285761" Foreground="White"/>
+      <Button Name="AddAlarm" Content="＋ 设置提醒" Padding="13,8"/>
+     </StackPanel>
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock Name="PageTitle" FontSize="21" FontWeight="SemiBold"/>
+      <TextBlock Name="Detail" Style="{StaticResource Info}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+     </StackPanel>
+    </DockPanel>
+    <Grid Name="ContentHost" Grid.Row="1"/>
+   </Grid>
+  </Grid>
+ </Border>
+</Window>

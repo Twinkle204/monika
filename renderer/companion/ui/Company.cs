@@ -15,7 +15,8 @@ partial class Desktop {
 
     bool CanGreet() {
         return CanStart() && !sessionLocked && !manualQuiet && !privateMode && !watching &&
-            pet.IsVisible && !settings.IsVisible && player==null && C<TextBox>("Input").Text.Length==0;
+            pet.IsVisible && !center.IsVisible && !reminder.IsVisible &&
+            !inFocus && player==null && C<TextBox>("Input").Text.Length==0;
     }
     void BindCompany(Forms.ContextMenuStrip menu) {
         quietItem=new Forms.ToolStripMenuItem("手动免打扰");
@@ -40,10 +41,15 @@ partial class Desktop {
             if(e.Reason==SessionSwitchReason.SessionUnlock || e.Reason==SessionSwitchReason.RemoteConnect ||
                e.Reason==SessionSwitchReason.ConsoleConnect) sessionLocked=false;
             HoldCompany();
+            AssistantAvailability();
         }));
     }
     void OnPower(object sender, PowerModeChangedEventArgs e) {
-        if(e.Mode!=PowerModes.StatusChange) pet.Dispatcher.BeginInvoke(new Action(HoldCompany));
+        if(e.Mode!=PowerModes.StatusChange) pet.Dispatcher.BeginInvoke(new Action(delegate {
+            sleeping=e.Mode==PowerModes.Suspend;
+            HoldCompany();
+            AssistantAvailability();
+        }));
     }
     void DismissGreeting() {
         if(!greetingShown) return;
@@ -71,6 +77,10 @@ partial class Desktop {
             DismissGreeting();
             if(greetingVoice) StopVoice();
         }
+        if(reminderVoice && (manualQuiet || companyState=="免打扰" || privateMode)) {
+            Send("silenceReminder");
+            StopVoice();
+        }
         S<Button>("PauseCompany").Content=manualQuiet?"解除免打扰":"开启免打扰";
         S<TextBlock>("CompanyState").Text=companyState+"  ·  今日 "+state["count"]+" / "+state["limit"]+" 次";
         string error=(string)state["error"];
@@ -88,7 +98,7 @@ partial class Desktop {
         hintTimer.Interval=TimeSpan.FromSeconds(15);
         P<Border>("Hint").Cursor=Cursors.Hand;
         P<Border>("Hint").ToolTip="点击接着聊";
-        ShowReply(greeting);
+        ShowGreeting(greeting);
         ApplyFeeling(greeting);
         if(puppet!=null) puppet.pose.Greet();
     }

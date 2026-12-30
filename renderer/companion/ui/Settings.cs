@@ -8,26 +8,16 @@ using Forms = System.Windows.Forms;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 partial class Desktop {
-    Window settings;
     Map fields;
     bool saving, privateMode, ttsOff;
     readonly string[] services = {"LLM","TTS","STT","VISION"};
     readonly string[] pages = {"桌宠与快捷键","对话模型","语音","隐私与屏幕","记忆管理","自主陪伴","情感互动"};
-    T S<T>(string id) where T:class { return (T)settings.FindName(id); }
+    readonly string[] settingDetails = {
+        "调整桌宠外观、互动方式与按键。","管理对话服务和双语回复。","选择回复音色和语音输入方式。",
+        "控制记录保存和屏幕分享。","查看、修改和删除本机记忆。","设置主动问候频率和免打扰时间。","调整情绪表现和相处进度。"
+    };
 
     void InitializeSettings() {
-        settings=Load("Settings");
-        var area=SystemParameters.WorkArea;
-        settings.Width=Math.Min(area.Width,settings.Width);
-        settings.Height=Math.Min(area.Height,settings.Height);
-        settings.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e) {
-            if(!closing) {e.Cancel=true; Edit(false);}
-        };
-        S<DockPanel>("SettingsHeader").MouseLeftButtonDown+=delegate { settings.DragMove(); };
-        S<Button>("ExitSettings").Click+=delegate { Edit(false); };
-        settings.PreviewKeyDown+=delegate(object sender,KeyEventArgs e) {
-            if(e.Key==Key.Escape) Edit(false);
-        };
         S<ListBox>("Categories").SelectionChanged+=delegate { ShowPage(); };
         S<Button>("Apply").Click+=delegate { ApplySettings(); };
         S<Button>("TestConnection").Click+=delegate {
@@ -107,7 +97,7 @@ partial class Desktop {
         if(page<0) return;
         var panels=S<Grid>("Pages").Children;
         for(int i=0;i<panels.Count;i++) panels[i].Visibility=i==page?Visibility.Visible:Visibility.Collapsed;
-        S<TextBlock>("PageTitle").Text=pages[page];
+        if(InSettings) CenterHeader(pages[page],settingDetails[page]);
         S<ScrollViewer>("PageScroll").ScrollToTop();
         S<Button>("Apply").Visibility=page==4?Visibility.Collapsed:Visibility.Visible;
         S<Button>("PreviewGreeting").Visibility=page==5?Visibility.Visible:Visibility.Collapsed;
@@ -144,25 +134,12 @@ partial class Desktop {
         S<CheckBox>("Follow").IsEnabled=puppet!=null;
         S<Slider>("PetSize").Value=scaleFactor*100;
         S<Slider>("PetOpacity").Value=pet.Opacity*100;
-        S<TextBlock>("ModeSummary").Text=(privateMode?"无痕对话":"保留最近对话")+"\n"+(local?"本地简短回复":"已配置对话模型");
         BrowseMemory(true);
         VoiceOptions();
     }
 
-    void Edit(bool show, int page=0) {
-        if(!show) {
-            Send("cancelTest");
-            foreach(string s in services) S<PasswordBox>(s+"_API_KEY").Clear();
-            settings.Hide();
-            return;
-        }
-        if(!ready || saving) return;
-        HoldCompany();
-        if(!settings.IsVisible) FillSettings();
-        S<ListBox>("Categories").SelectedIndex=page;
-        ShowPage();
-        settings.Show();
-        settings.Activate();
+    void Edit(bool show, int page=-1) {
+        if(show) OpenCenter(true,page); else CloseCenter();
     }
 
     void ApplySettings() {

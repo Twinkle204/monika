@@ -84,10 +84,11 @@ partial class Desktop {
         }
     }
 
-    static Window Load(string name) {
+    static object LoadView(string name) {
         using (var input = File.OpenRead(Path.Combine(Folder, "ui", name + ".xaml")))
-            return (Window)XamlReader.Load(input);
+            return XamlReader.Load(input);
     }
+    static Window Load(string name) { return (Window)LoadView(name); }
     T C<T>(string id) where T:class { return (T)chat.FindName(id); }
     T P<T>(string id) where T:class { return (T)pet.FindName(id); }
     static Brush Ink(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
@@ -111,6 +112,7 @@ partial class Desktop {
     }
 
     void Start() {
+        Application.Current.Resources=(ResourceDictionary)LoadView("Theme");
         pet = Load("Pet");
         chat = Load("Chat");
         var layout = Path.Combine(Folder, "ui/poses.json");
@@ -135,7 +137,7 @@ partial class Desktop {
         hintTimer.Tick += delegate { DismissGreeting(); hintTimer.Stop(); P<Border>("Hint").Visibility = Visibility.Collapsed; };
         Pose("neutral", .5);
         figureHeight=P<Canvas>("Figure").Height;
-        InitializeSettings();
+        InitializeCenter();
         Bind();
         pet.Show();
         if(!smoke) RestoreView();
@@ -187,6 +189,10 @@ partial class Desktop {
     void Receive(string kind, object value) {
         var v = value as Map;
         switch (kind) {
+            case "assistant": UpdateAssistant(v); break;
+            case "assistantAudio":
+                if(reminderVoice && CanReadReminder()) Play(Convert.FromBase64String((string)value));
+                break;
             case "company": UpdateCompany(v); break;
             case "greeting": Greet(v); break;
             case "previewAudio":
@@ -253,7 +259,9 @@ partial class Desktop {
                     StopVoice();
                     Saved(null);
                 }
-                Banner(local?"当前使用本地简短回复 · 点击配置对话模型":"");
+                Banner("");
+                C<TextBlock>("Presence").ToolTip=local?"点击配置对话模型":null;
+                C<TextBlock>("Presence").Cursor=local?System.Windows.Input.Cursors.Hand:null;
                 BindKeys((string)v["ptt"],(string)v["stop"]);
                 Send("mute", muted);
                 Status("");
@@ -285,6 +293,7 @@ partial class Desktop {
                 break;
             case "reply":
                 ShowReply(v, pending);
+                AssistantReceipt(v);
                 if(smoke && Japanese(v).Length!=0) testJapaneseAt=clock.ElapsedMilliseconds;
                 pending = null;
                 ApplyFeeling(v);
@@ -297,7 +306,7 @@ partial class Desktop {
                 break;
             case "memory":
                 entries=(object[])value;
-                if(settings.IsVisible) FilterMemory();
+                if(settingsLoaded) FilterMemory();
                 break;
             case "audio":
                 if (!muted && !ignoreAudio) Play(Convert.FromBase64String((string)value));
@@ -350,7 +359,7 @@ partial class Desktop {
         puppet=null;
         motion.Interval=TimeSpan.FromMilliseconds(75);
         if(!SystemParameters.ClientAreaAnimation) motion.Stop();
-        P<Canvas>("Figure").ContextMenu=null;
+        P<Canvas>("Figure").ContextMenu=FigureMenu();
         P<Canvas>("Figure").ToolTip="点击聊天 · 拖动移动";
         Pose(emotion,intensity);
         Hint("动态模型加载失败，已切换到备用显示");
@@ -479,9 +488,9 @@ partial class Desktop {
         if (!mine) row.Children.Add(new System.Windows.Shapes.Ellipse { Width=28, Height=28, Fill=face,
             VerticalAlignment=VerticalAlignment.Bottom, Margin=new Thickness(0,0,9,0) });
         var message = new TextBlock { Text=text, TextWrapping=TextWrapping.Wrap, MaxWidth=254, LineHeight=24,
-            Foreground=mine ? Brushes.White : Ink("#263F50") };
-        row.Children.Add(new Border { Background=mine ? Ink("#27596B") : Brushes.White,
-            BorderBrush=mine ? Brushes.Transparent : Ink("#EBE3D5"), BorderThickness=new Thickness(1),
+            Foreground=mine ? Brushes.White : Ink("#213F48") };
+        row.Children.Add(new Border { Background=mine ? Ink("#285761") : Brushes.White,
+            BorderBrush=mine ? Brushes.Transparent : Ink("#E4E5DC"), BorderThickness=new Thickness(1),
             CornerRadius=mine ? new CornerRadius(16,16,4,16) : new CornerRadius(16,16,16,4),
             Padding=new Thickness(13,9,13,9), Child=message });
         C<StackPanel>("Thread").Children.Add(row);
@@ -502,6 +511,37 @@ partial class Desktop {
             });
         }
     }
+    // Only group consecutive greetings. Regular replies and action receipts stay in place.
+    void ShowGreeting(Map greeting) {
+        var list=C<StackPanel>("Thread").Children;
+        var previous=list.Count>0?list[list.Count-1] as StackPanel:null;
+        if(previous!=null && Equals(previous.Tag,"greeting")) {
+            list.Remove(previous);
+            var group=list.Count>0?list[list.Count-1] as StackPanel:null;
+            if(group==null || !Equals(group.Tag,"earlier")) {
+                group=new StackPanel { Tag="earlier", Margin=new Thickness(0,3,0,1) };
+                var rows=new StackPanel { Visibility=Visibility.Collapsed };
+                var toggle=SmallButton("",delegate {
+                    rows.Visibility=ShowIf(rows.Visibility!=Visibility.Visible);
+                    GreetingLabel(group);
+                });
+                toggle.Background=Brushes.Transparent;
+                toggle.FontSize=12;
+                toggle.HorizontalAlignment=HorizontalAlignment.Center;
+                group.Children.Add(toggle);
+                group.Children.Add(rows);
+                list.Add(group);
+            }
+            ((StackPanel)group.Children[1]).Children.Add(previous);
+            GreetingLabel(group);
+        }
+        ShowReply(greeting);
+        ((StackPanel)list[list.Count-1]).Tag="greeting";
+    }
+    static void GreetingLabel(StackPanel group) {
+        var rows=(StackPanel)group.Children[1];
+        ((Button)group.Children[0]).Content=(rows.Visibility==Visibility.Visible?"收起":"展开")+"较早的 "+rows.Children.Count+" 条问候";
+    }
     void History(object[] items, string name) {
         var list = C<StackPanel>("Thread").Children;
         list.Clear();
@@ -509,8 +549,8 @@ partial class Desktop {
             Text=items.Length > 0 ? "✧   最近的对话   ✧" : "✧   " + DateTime.Now.ToString("M月d日  ddd") + "   ✧",
             Foreground=Ink("#8C7C62"), FontSize=12, HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(0,10,0,14) });
         foreach (Map turn in items) {
-            if(!turn.ContainsKey("greeting")) Bubble((string)turn["user"], true);
-            ShowReply(turn);
+            if(turn.ContainsKey("greeting")) ShowGreeting(turn);
+            else { Bubble((string)turn["user"],true); ShowReply(turn); }
         }
         if (items.Length == 0) ShowReply(new Map {
             {"speech", (name.Length == 0 ? "" : name + "，") + "那个……我在这里。\n想说什么都可以，我会听的。"},
@@ -536,20 +576,24 @@ partial class Desktop {
     }
     void Status(string text) {
         activity = text;
-        string mode=local?"本地文字":"陪伴中";
+        string mode=focusStatus!=""?focusStatus:local?"本地文字":"陪伴中";
         C<TextBlock>("Presence").Text=(privateMode?"无痕 · ":"")+(text!=""?text:!ready?"正在准备":mode);
+        Hub<TextBlock>("CenterState").Text=C<TextBlock>("Presence").Text;
         string watchText=singleView?(waitingView?"正在查看":"已看一次"):"持续观察";
         P<TextBlock>("PetState").Text=watching?watchText:text!=""?text:privateMode?"无痕中":
-            companyState=="已关闭" || companyState=="今日已满"?"陪伴中":companyState;
+            focusStatus!=""?focusStatus:companyState=="已关闭" || companyState=="今日已满"?"陪伴中":companyState;
         P<System.Windows.Shapes.Ellipse>("Dot").Fill=Ink(watching?"#169472":"#8BA0AB");
-        C<Button>("Watch").Content=watching?(singleView?"取消单次":"暂停观察"):"看屏幕";
-        C<Button>("Watch").Background=Ink(watching?"#D7EEE2":"#EDECE5");
+        C<TextBlock>("WatchText").Text=watching?(singleView?"取消单次":"暂停观察"):"看屏幕";
+        if(watching) C<Button>("Watch").Background=Ink("#D7EEE2");
+        else C<Button>("Watch").ClearValue(Control.BackgroundProperty);
         C<Button>("Watch").ToolTip=watching?"暂停并清除画面摘要":"选择看一次或连续观察，截图会发给视觉服务";
         C<Button>("Watch").IsEnabled=watching || CanStart();
-        C<Button>("Mute").Content=muted || ttsOff?"朗读关":"朗读开";
+        C<TextBlock>("ReadText").Text=muted || ttsOff?"朗读关":"朗读开";
+        C<TextBlock>("Speaker").Text=muted || ttsOff?"\uE74F":"\uE767";
+        C<Button>("Mute").ToolTip=ttsOff?"在设置的语音页选择朗读服务":muted?"开启朗读":"关闭朗读";
         C<Button>("Send").IsEnabled=CanStart();
         C<Button>("Mic").IsEnabled=CanStart() || mic!=null;
-        C<Button>("Mic").Background = Ink(mic == null ? "#F1F2EB" : "#F5CEBE");
+        C<Button>("Mic").Background = Ink(mic == null ? "#EFF3ED" : "#F5CEBE");
         if (tray != null) {
             tray.Text = "莫妮卡 · " + (watching ? watchText : "屏幕已暂停");
             watchItem.Text = watching ? "停止屏幕分享" : "屏幕分享…";

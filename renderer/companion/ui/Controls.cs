@@ -32,6 +32,9 @@ partial class Desktop {
 
     ContextMenu FigureMenu() {
         var menu=new ContextMenu { FontFamily=pet.FontFamily, FontSize=14 };
+        var helper=new MenuItem { Header="助手…" };
+        helper.Click+=delegate { OpenAssistant(); };
+        if(puppet==null) { menu.Items.Add(helper); return menu; }
         string[] keys={"neutral","happy","shy","worried","sad","surprised","thinking"};
         string[] labels={"平静","开心","害羞","担心","难过","惊讶","思考"};
         for(int i=0;i<keys.Length;i++) {
@@ -56,6 +59,7 @@ partial class Desktop {
         var preview=new MenuItem { Header="九轴预览与互动…" };
         preview.Click+=delegate { ShowAxes(); };
         menu.Items.Add(preview);
+        menu.Items.Add(helper);
         return menu;
     }
 
@@ -153,17 +157,19 @@ partial class Desktop {
             if (pet.IsVisible) {
                 if(axesWindow!=null) axesWindow.Close();
                 Interrupt();
-                Edit(false);
+                CloseCenter();
                 chat.Hide();
                 pet.Hide();
                 visibilityItem.Text = "显示";
             } else { pet.Show(); visibilityItem.Text = "隐藏"; }
         });
         menu.Items.Add("打开聊天", null, delegate { OpenChat(); });
+        menu.Items.Add("助手",null,delegate { OpenAssistant(); });
+        menu.Items.Add("设置",null,delegate { Edit(true); });
+        menu.Items.Add(new Forms.ToolStripSeparator());
         watchItem = menu.Items.Add("屏幕分享…", null, delegate { ToggleWatch(); });
         menu.Items.Add("打断当前任务", null, delegate { Interrupt(); });
         BindCompany(menu);
-        menu.Items.Add("设置中心", null, delegate { Edit(true); });
         if(File.Exists(Path.Combine(Root,"assets/models/Monica/Monica.model3.json")) &&
            File.Exists(Path.Combine(Root,"assets/models/MonicaPro/MonicaPro_transbrow.model3.json"))) {
             modelItem=menu.Items.Add("加载模型中…",null,delegate { SwitchModel(!puppet.Pro,true); });
@@ -239,6 +245,7 @@ partial class Desktop {
     }
 
     void Bind() {
+        P<Canvas>("Figure").ContextMenu=FigureMenu();
         pet.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
             if (!closing && tray != null) { e.Cancel = true; visibilityItem.PerformClick(); }
         };
@@ -279,7 +286,10 @@ partial class Desktop {
             Status(activity);
         };
         C<Button>("Settings").Click += delegate { Edit(true); };
-        C<Border>("Notice").MouseLeftButtonUp += delegate { Edit(true,1); };
+        C<Button>("Assistant").Click += delegate { OpenAssistant(); };
+        C<TextBlock>("Presence").MouseLeftButtonDown += delegate(object sender,MouseButtonEventArgs e) {
+            if(local) { e.Handled=true; Edit(true,1); }
+        };
         var input = C<TextBox>("Input");
         input.TextChanged += delegate {
             if(input.Text.Length>0 && (greetingShown || greetingVoice || companyState=="准备问候")) HoldCompany();
@@ -325,7 +335,10 @@ partial class Desktop {
             && n >= 1 && n <= 24 ? 111 + n : 0;
     }
     void BindKeys(string ptt, string stop) {
-        C<TextBlock>("Shortcut").Text = ptt + " 说话 · " + stop + " 打断";
+        C<TextBlock>("TalkKey").Text=ptt;
+        C<TextBlock>("StopKey").Text=stop;
+        C<Button>("Mic").ToolTip="按住说话 · "+ptt;
+        if(smoke) return;
         if(!keysInitialized) {
             hwnd = new WindowInteropHelper(pet).Handle;
             HwndSource.FromHwnd(hwnd).AddHook(KeyEvent);
@@ -341,9 +354,9 @@ partial class Desktop {
         pttKey = FunctionKey(ptt);
         int interrupt = FunctionKey(stop);
         if (pttKey == 0 || !RegisterHotKey(hwnd, 1, 0x4000, pttKey))
-            Notice("PTT_KEY 无效或被占用，可按住聊天框的麦克风。");
+            Notice(ptt+" 无效或已被占用，可以按住聊天框的麦克风说话。");
         if (interrupt == 0 || !RegisterHotKey(hwnd, 2, 0x4000, interrupt))
-            Notice("STOP_KEY 无效或被占用，可点击打断。");
+            Notice(stop+" 无效或已被占用，可以点击「打断」。");
     }
     IntPtr KeyEvent(IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) {
         if (msg == 0x0312 && !smoke) {
@@ -391,6 +404,7 @@ partial class Desktop {
     }
 
     void StopVoice() {
+        reminderVoice=false;
         greetingVoice=false;
         ignoreAudio = true;
         voiceQueue.Clear();
@@ -424,7 +438,7 @@ partial class Desktop {
                 player=null;
             }
         }
-        greetingVoice=false;
+        greetingVoice=reminderVoice=false;
         levels=null;
         vowels="";
         if(puppet!=null) puppet.pose.CloseMouth();
@@ -433,6 +447,7 @@ partial class Desktop {
     void Dispose() {
         closing = true;
         companyClock.Stop();
+        focusClock.Stop();
         if(!smoke) {
             Microsoft.Win32.SystemEvents.SessionSwitch-=OnSessionSwitch;
             Microsoft.Win32.SystemEvents.PowerModeChanged-=OnPower;

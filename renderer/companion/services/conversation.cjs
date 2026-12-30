@@ -25,6 +25,7 @@ class Conversation {
     if (this.muted || cfg.tts.provider === 'off') return
     const job = this.speaking = new AbortController()
     job.preview = event === 'previewAudio'
+    job.reminder = event === 'assistantAudio'
     const play = wav => {
       if (!job.signal.aborted) this.send(event, wav.toString('base64'), id)
     }
@@ -46,8 +47,15 @@ class Conversation {
       const input = action === 'send' ? value :
         await transcribe(cfg, Buffer.from(value, 'base64'), e => warn('识别转本地', e), signal)
       if (signal.aborted) return
-      const text = redact(input.trim(), cfg)
+      // Separate an ISO date from its hour before the phone-number filter runs.
+      const text = redact(input.trim().replace(/(\d{4})-(\d{2})-(\d{2})\s+(?=\d{1,2}[:：]\d{2}\s*提醒我)/g, '$1年$2月$3日'), cfg)
       if (!text || text.length > 8000) throw new Notice('请发送 1 到 8000 字的消息')
+      const local = this.assistant?.(text)
+      if (local) {
+        emit('question', text)
+        emit('reply', local)
+        return
+      }
       const screenQuestion = asksScreen(text)
       const context = scene || (screenQuestion && !watcher.once ? watcher.take(true) : null)
       emit('question', text)

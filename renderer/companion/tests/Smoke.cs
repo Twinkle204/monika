@@ -222,7 +222,7 @@ partial class Desktop {
         for(int i=0;i<85;i++) {m.Step(.033,0,0,"neutral",1,0);blink|=m.Open<.05;}
         if(!blink || m.Open<.98 || m.Blush>.01 || m.Mouth>.01) throw new Exception("blink / fade");
         var menu=P<Canvas>("Figure").ContextMenu;
-        if(menu==null || menu.Items.Count!=13) throw new Exception("expression menu");
+        if(menu==null || menu.Items.Count!=14) throw new Exception("expression menu");
         await CheckInteractions(menu);
         var brush=new Motion();
         brush.Brush(4,1);
@@ -323,7 +323,7 @@ partial class Desktop {
             await Until(()=>entries.Length==count+1 && editingId==0,"add memory");
         }
         await Task.Delay(120);
-        Shot(settings,"memory");
+        Shot(center,"memory");
         S<ComboBox>("MemoryFilter").SelectedIndex=2;
         if(filtered.Count!=1) throw new Exception("event filter");
         S<ComboBox>("MemoryFilter").SelectedIndex=0;
@@ -331,7 +331,7 @@ partial class Desktop {
         if(filtered.Count!=1) throw new Exception("search profile");
         S<ListBox>("MemoryList").SelectedIndex=0;
         if(S<TextBox>("EntryText").Text!="我不喝咖啡") throw new Exception("edit profile");
-        Shot(settings,"edit-memory");
+        Shot(center,"edit-memory");
         S<TextBox>("EntryText").Text="我喜欢红茶";
         ClickSetting("Save");
         await Until(()=>editingId==0,"save profile");
@@ -361,7 +361,7 @@ partial class Desktop {
         await Until(()=>!saving && (string)fields["PROACTIVE_VOICE"]=="false","company preferences");
         ClickSetting("PauseCompany");
         await Until(()=>manualQuiet && quietItem.Checked && companyState=="免打扰","pause via settings");
-        Shot(settings,"company-paused");
+        Shot(center,"company-paused");
         quietItem.PerformClick();
         await Until(()=>!manualQuiet && companyState=="陪伴中","resume via tray");
         Edit(false);
@@ -449,6 +449,7 @@ partial class Desktop {
            activity!="" || C<TextBlock>("NoticeText").Text!="") throw new Exception("translated reply");
     }
     async Task CheckJapaneseTurns() {
+        S<TextBox>("QUIET_START").Text=S<TextBox>("QUIET_END").Text="00:00";
         ApplySettings();
         await Until(()=>!saving && (string)fields["TTS_PROVIDER"]=="monika","save Japanese voice");
         var timings=new System.Text.StringBuilder("round,sendToReadyMs,japaneseToReadyMs,leadingMs\n");
@@ -485,6 +486,158 @@ partial class Desktop {
             timings.AppendLine(round+","+(ready-start)+","+(ready-testJapaneseAt)+","+(onset*1000/30));
         }
         File.WriteAllText(Path.Combine(Verification,"japanese-latency.csv"),timings.ToString(),Utf8);
+        await Until(()=>player==null,"Japanese queue");
+        testWav=null;
+        long due=(DateTime.UtcNow.Ticks-621355968000000000L)/10000+2000;
+        RequestAssistant(new {op="create",kind="alarm",title="日语提醒自测",due});
+        await Until(()=>reminder.IsVisible && testWav!=null,"Japanese reminder");
+        if(BitConverter.ToInt32(testWav,24)!=32000 || !Array.Exists(Motion.Envelope(testWav),x=>x>.05))
+            throw new Exception("Japanese reminder voice");
+        Act("ack",PendingItem());
+        await Until(()=>!writing && !reminder.IsVisible,"acknowledge Japanese reminder");
+    }
+    void CheckChatGrouping() {
+        var hello=new System.Collections.Generic.Dictionary<string,object> {
+            {"greeting",true},{"speech","要不要休息一下？"},{"speech_ja","少し休みませんか？"} };
+        History(new object[]{hello,hello,hello},"");
+        var thread=C<StackPanel>("Thread");
+        var group=(StackPanel)thread.Children[1];
+        var previous=(StackPanel)group.Children[1];
+        if(thread.Children.Count!=3 || previous.Children.Count!=2 || previous.Visibility!=Visibility.Collapsed)
+            throw new Exception("greeting group");
+        ((Button)group.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(previous.Visibility!=Visibility.Visible) throw new Exception("greeting expand");
+        ((Button)group.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        BindKeys("F24","F23");
+        Shot(chat,"chat-group");
+        foreach(string id in new[]{"Stop","Watch","Mute","Mic","Send"}) {
+            Button b=C<Button>(id);
+            if(!b.IsVisible || b.ActualWidth+b.Margin.Left+b.Margin.Right+1<b.DesiredSize.Width ||
+               b.TranslatePoint(new Point(b.ActualWidth,0),chat).X>chat.Width-8)
+                throw new Exception("chat toolbar "+id);
+        }
+        BindKeys("F8","F9");
+        History(new object[0],"");
+    }
+    async Task CheckAssistant() {
+        C<Button>("Assistant").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(()=>assistant.IsVisible && week.Length==7,"assistant startup");
+        Shot(center,"assistant-empty");
+        C<TextBox>("Input").Text="添加待办复习高数";
+        Submit();
+        Send("send","添加待办复习高数");
+        await Until(()=>!busy && items.Length==1,"create local task");
+        EditItem(items[0]);
+        A<TextBox>("Subject").Text="复习高数 · 线性代数";
+        A<CheckBox>("Priority").IsChecked=true;
+        Hub<RadioButton>("SettingsTab").IsChecked=true;
+        if(!settings.IsVisible || assistant.IsVisible || A<StackPanel>("New").IsVisible) throw new Exception("settings tab");
+        string oldKey=S<TextBox>("STOP_KEY").Text;
+        S<TextBox>("STOP_KEY").Text="F15";
+        Hub<RadioButton>("AssistantTab").IsChecked=true;
+        if(!assistant.IsVisible || settings.IsVisible || !A<Border>("Editor").IsVisible || !A<TextBox>("Subject").Text.Contains("线性"))
+            throw new Exception("lost task draft");
+        Hub<RadioButton>("SettingsTab").IsChecked=true;
+        if(S<TextBox>("STOP_KEY").Text!="F15") throw new Exception("lost settings draft");
+        S<TextBox>("STOP_KEY").Text=oldKey;
+        Hub<RadioButton>("AssistantTab").IsChecked=true;
+        Shot(center,"assistant-editor");
+        SaveItem(); SaveItem();
+        await Until(()=>!writing && editing==null && Field(items[0],"priority")=="1","edit task");
+        C<TextBox>("Input").Text="一分钟后提醒我喝水";
+        long start=clock.ElapsedMilliseconds;
+        Submit();
+        await Until(()=>!busy && items.Length==2,"create reminder");
+        Shot(chat,"assistant-receipt");
+        Shot(center,"assistant");
+        C<TextBox>("Input").Text="等会提醒我";
+        Submit();
+        await Until(()=>!busy && items.Length==2,"draft not persisted");
+        var draft=C<StackPanel>("Thread").Children;
+        ((Button)((StackPanel)draft[draft.Count-1]).Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(editing==null || Field(editing,"kind")!="alarm") throw new Exception("draft editor");
+        A<Button>("Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        A<ListBox>("Nav").SelectedIndex=1;
+        Shot(center,"assistant-tasks");
+        if(!A<Button>("AddTask").IsVisible || A<Button>("AddAlarm").IsVisible) throw new Exception("task actions");
+        var filter=A<DatePicker>("FilterDate");
+        filter.IsDropDownOpen=true;
+        await Task.Delay(90);
+        if(!filter.IsDropDownOpen) throw new Exception("date picker");
+        filter.IsDropDownOpen=false;
+        filter.SelectedDate=DateTime.Today;
+        A<ComboBox>("Importance").IsDropDownOpen=true;
+        await Task.Delay(90);
+        if(!A<ComboBox>("Importance").IsDropDownOpen) throw new Exception("importance options");
+        A<ComboBox>("Importance").IsDropDownOpen=false;
+        A<ComboBox>("Importance").SelectedIndex=1;
+        A<Button>("ResetFilters").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(filter.SelectedDate!=null || A<ComboBox>("Importance").SelectedIndex!=0) throw new Exception("reset filters");
+        A<ListBox>("Nav").SelectedIndex=2;
+        Shot(center,"assistant-alarms");
+        if(A<Button>("AddTask").IsVisible || !A<Button>("AddAlarm").IsVisible) throw new Exception("alarm actions");
+        Hub<Button>("ReturnChat").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(!chat.IsVisible || center.IsVisible) throw new Exception("back to chat");
+        OpenAssistant();
+        A<ListBox>("Nav").SelectedIndex=3;
+        A<ComboBox>("Link").SelectedIndex=1;
+        A<Button>("Toggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(()=>inFocus && !writing && Field(focus,"title").Contains("高数"),"start linked focus");
+        Shot(center,"assistant-focus");
+        CloseCenter();
+        if(CanGreet()) throw new Exception("greeting in focus");
+        Act("pause");
+        await Until(()=>!writing && !inFocus && focus!=null,"pause");
+        Act("resume");
+        await Until(()=>inFocus && !writing,"resume");
+        Act("finish");
+        await Until(()=>!writing && finished!=null && reminder.IsVisible,"finish prompt");
+        if(LinkedTask()==null) throw new Exception("completed without asking");
+        R<Button>("Ack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(()=>!writing && !reminder.IsVisible && Field(week[0],"count")=="1","confirm completion");
+        OpenAssistant();
+        A<ListBox>("Nav").SelectedIndex=4;
+        Shot(center,"assistant-week");
+        CloseCenter();
+        muted=true;
+        if(Environment.GetEnvironmentVariable("MONIKA_TEST_MINUTE")=="1") {
+            while(clock.ElapsedMilliseconds-start<65000 && !reminder.IsVisible) await Task.Delay(100);
+            if(!reminder.IsVisible || clock.ElapsedMilliseconds-start<59900) throw new Exception("minute timing");
+        } else {
+            long due=(DateTime.UtcNow.Ticks-621355968000000000L)/10000+2000;
+            RequestAssistant(new {op="create",kind="alarm",title="喝水",due});
+            await Until(()=>reminder.IsVisible,"due reminder");
+        }
+        if(reminderVoice || PendingItem()==null) throw new Exception("muted reminder");
+        bool oldQuiet=manualQuiet;
+        string oldState=companyState;
+        manualQuiet=false; companyState="陪伴中"; muted=false;
+        if(!CanReadReminder()) throw new Exception("idle reminder");
+        manualQuiet=true;
+        if(CanReadReminder()) throw new Exception("quiet reminder");
+        manualQuiet=false; inFocus=true;
+        if(CanReadReminder()) throw new Exception("focus reminder");
+        inFocus=false; busy=true;
+        if(CanReadReminder()) throw new Exception("busy reminder");
+        busy=false;
+        using(var playing=new System.Media.SoundPlayer()) {
+            player=playing;
+            if(CanReadReminder()) throw new Exception("overlapping reminder");
+            player=null;
+        }
+        reminderVoice=true;
+        Interrupt();
+        if(reminderVoice || !reminder.IsVisible) throw new Exception("reminder interrupt");
+        muted=true; manualQuiet=oldQuiet; companyState=oldState;
+        Shot(reminder,"assistant-due");
+        sessionLocked=true; AssistantAvailability();
+        if(reminder.IsVisible) throw new Exception("lock screen");
+        sessionLocked=false; AssistantAvailability();
+        await Until(()=>reminder.IsVisible,"unlock reminder");
+        R<Button>("Later").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(()=>!writing && PendingItem()==null && !reminder.IsVisible,"snooze");
+        muted=false;
+        Interrupt();
     }
     async Task CheckSettings() {
         Edit(true);
@@ -493,13 +646,13 @@ partial class Desktop {
         if(S<CheckBox>("AUTO_TRANSLATE_JA").IsChecked!=true) throw new Exception("translation setting");
         for(int i=0;i<pages.Length;i++) {
             S<ListBox>("Categories").SelectedIndex=i;
-            Shot(settings,i==0?"settings":"settings-"+i);
+            Shot(center,i==0?"settings":"settings-"+i);
         }
         S<ListBox>("Categories").SelectedIndex=2;
         S<ComboBox>("TTS_PROVIDER").SelectedValue="monika";
         if(S<StackPanel>("JapaneseVoice").Visibility!=Visibility.Visible || S<StackPanel>("TtsDetails").IsVisible)
             throw new Exception("Japanese voice options: "+S<ComboBox>("TTS_PROVIDER").SelectedValue+" "+S<StackPanel>("JapaneseVoice").Visibility+" "+S<StackPanel>("TtsDetails").Visibility);
-        Shot(settings,"voice-ja");
+        Shot(center,"voice-ja");
         if(Environment.GetEnvironmentVariable("MONIKA_TEST_JA")=="1") {
             foreach(string button in new[]{"PreviewDaily","PreviewBright"}) {
                 testWav=null;
@@ -529,6 +682,7 @@ partial class Desktop {
         S<CheckBox>("Follow").IsChecked=false;
         ApplySettings();
         await Until(()=>!saving && privateMode,"private mode");
+        await Until(()=>items.Length==0 && week.Length==0 && !reminder.IsVisible,"private assistant");
         if(S<Button>("ResetBond").IsEnabled || S<TextBlock>("BondStage").Text!="无痕中") throw new Exception("private stage");
         if(entries.Length!=0 || filtered.Count!=0 || S<StackPanel>("MemoryBrowser").Visibility!=Visibility.Collapsed)
             throw new Exception("private memory");
@@ -546,10 +700,12 @@ partial class Desktop {
         S<CheckBox>("Follow").IsChecked=true;
         ApplySettings();
         await Until(()=>!saving && !privateMode,"normal mode");
+        await Until(()=>items.Length>=2 && week.Length==7,"restore assistant");
         if(entries.Length!=2 || !Json.Serialize(entries).Contains("面试")) throw new Exception("normal memory");
         S<ListBox>("Categories").SelectedIndex=4;
         ClickSetting("ClearHistory"); ClickSetting("ClearHistory");
         await Until(()=>S<TextBlock>("Feedback").Text.Contains("已清空最近对话"),"clear history");
+        if(items.Length<2) throw new Exception("lost tasks after clearing chat");
         if(entries.Length!=2) throw new Exception("long term entries lost");
         ClickSetting("Erase"); ClickSetting("Erase");
         await Until(()=>entries.Length==0,"clear database");
@@ -575,6 +731,7 @@ partial class Desktop {
             int blocked = await Task.Run(() => ScreenCheck(".exe"));
             if (blocked != 3) throw new Exception("privacy check: " + policy + " / " + blocked);
             Shot(chat, "welcome");
+            CheckChatGrouping();
             P<Border>("Hint").Visibility = Visibility.Collapsed;
             if (HasModel) {
                 await Until(() => puppet!=null,"Live2D model");
@@ -616,6 +773,7 @@ partial class Desktop {
             using (var audio = new System.Media.SoundPlayer(buffer)) audio.Load();
             await CheckVoiceQueue();
             CheckTranslation();
+            await CheckAssistant();
             await CheckSettings();
             Send("watch","once");
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured vision");
@@ -624,7 +782,7 @@ partial class Desktop {
             await Until(() => C<TextBlock>("NoticeText").Text.Contains("VISION"), "unconfigured continuous vision");
             File.WriteAllText(Path.Combine(Verification, "result.txt"),
                 (HasModel ? "PASS: Live2D " + (puppet.Pro?"Pro R08":"Classic") + ", 9 axes, pose grid, preview, speech motion, gaze, turn, hair, fast brush, shake, nod, listening, hold, drag, release, blink, " : "PASS: no model, ") + "vowels, lip reset, " +
-                "settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, emotion fade, context switch, mute, bond reset, speech envelope, voice queue, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
+                "assistant, reminder, linked focus, snooze, lock, settings, quiet hours, tray pause, proactive bubble, private mode, restore, interrupt, seven poses, emotion fade, context switch, mute, bond reset, speech envelope, voice queue, desktop, tray, chat, SQLite memory CRUD, search, clear, privacy deny, TTS " + testWav.Length +
                 " bytes. Window check without custom exclusions: " + policy, Utf8);
             Application.Current.Shutdown();
         } catch (Exception e) { Fail(e); }

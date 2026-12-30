@@ -30,5 +30,5 @@ function compile(name, target, refs, sources) {
 }
 compile('monika-win', 'exe', ['UIAutomationClient', 'UIAutomationTypes'], ['windows.cs'])
 compile('Monika', 'winexe', ['PresentationCore', 'PresentationFramework'], [
-  'ui/Desktop.cs', 'ui/Settings.cs', 'ui/Memory.cs', 'ui/Company.cs', 'ui/Controls.cs', 'ui/Microphone.cs', 'ui/Motion.cs', 'ui/Puppet.cs', 'tests/Smoke.cs'
+  'ui/Desktop.cs', 'ui/Center.cs', 'ui/Settings.cs', 'ui/Assistant.cs', 'ui/Memory.cs', 'ui/Company.cs', 'ui/Controls.cs', 'ui/Microphone.cs', 'ui/Motion.cs', 'ui/Puppet.cs', 'tests/Smoke.cs'
 ])

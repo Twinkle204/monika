@@ -10,7 +10,8 @@ const { Notice, report } = require('./services/api.cjs')
 const { Memory, protectedFile } = require('./services/memory.cjs')
 const { Conversation } = require('./services/conversation.cjs')
 const japanese = require('./services/japanese.cjs')
-const { Initiative } = require('./services/initiative.cjs')
+const { Initiative, quiet } = require('./services/initiative.cjs')
+const { Assistant, failed } = require('./services/assistant.cjs')
 const { testConnection } = require('./services/dialogue.cjs')
 const { Watcher } = require('./services/screen.cjs')
 const { loadModel } = require('./services/model.cjs')
@@ -36,6 +37,21 @@ function warn(area, error, id) {
   send('notice', report(area, error), id)
 }
 const conversation = new Conversation(send, warn)
+const assistant = new Assistant(dir)
+let blocked = false, lastTurn = -1
+function publishAssistant(feedback = '', error = '') {
+  if (assistant.focused) company.reset(false)
+  try {
+    send('assistant', { ...assistant.view(), feedback, failure:error })
+  } catch (e) {
+    send('assistant', { error:failed(e), items:[], week:[] })
+  }
+}
+conversation.assistant = text => {
+  const result = assistant.handle(text)
+  if (result) publishAssistant()
+  return result
+}
 let cfg, memory, watcher, probe, company
 function cancelTest() {
   if (!probe) return
@@ -68,6 +84,8 @@ function configure(initial) {
       cfg.stt.provider === 'api' && !cfg.stt.dir ? cfg.stt.issue : ''
   })
   company.publish()
+  assistant.configure(cfg)
+  publishAssistant()
 }
 
 const selection = path.join(dir, 'model.txt')
@@ -75,6 +93,27 @@ let rig
 async function dispatch(message) {
   const { action, value } = message
   switch (action) {
+    case 'assistant': {
+      try {
+        const result = assistant.action(value)
+        publishAssistant(result.speech)
+      } catch (e) { publishAssistant('', failed(e)) }
+      return
+    }
+    case 'availability':
+      blocked = value !== 'ready'
+      if (blocked && conversation.speaking?.reminder) conversation.silence()
+      if (value === 'sleep' && assistant.running) assistant.action({ op:'pause' })
+      return publishAssistant()
+    case 'silenceReminder':
+      if (conversation.speaking?.reminder) conversation.silence()
+      return
+    case 'readReminder':
+      if (blocked || cfg.private || company.record.paused || quiet(cfg.proactive,new Date()) ||
+          assistant.focused || conversation.active || conversation.speaking || company.job || probe ||
+          !['monika','system'].includes(cfg.tts.provider)) return
+      return conversation.speak(cfg, { speech:'约好的时间到了。', speech_ja:'あの、そろそろお時間です。',
+        emotion:'happy', intensity:.45 }, message.id, 'assistantAudio')
     case 'switchModel':
       return openModel(value === 'classic')
     case 'rememberModel':
@@ -94,7 +133,7 @@ async function dispatch(message) {
       return
     case 'pulse':
       if (smoke) company.due = 0
-      return company.tick(value === true && !conversation.active && !conversation.speaking && !watcher.enabled && !probe,
+      return company.tick(value === true && !assistant.focused && !conversation.active && !conversation.speaking && !watcher.enabled && !probe,
         conversation.muted, message.id)
     case 'pauseCompany': return company.pause(value === true)
     case 'holdCompany':
@@ -164,6 +203,8 @@ async function dispatch(message) {
       return
     case 'send':
     case 'recording': {
+      if (message.id <= lastTurn) return
+      lastTurn = message.id
       const greeting = company.take()
       company.publish()
       return conversation.run(message, cfg, memory, watcher, greeting)
@@ -179,6 +220,7 @@ input.on('line', line => {
   catch { warn('操作', new Notice('无法读取界面消息')) }
 })
 desktop.on('close', code => {
+  assistant.close()
   rig?.close()
   company?.reset()
   probe?.abort()
@@ -216,6 +258,10 @@ async function openModel(classic) {
   }
 }
 configure(true)
+setInterval(() => {
+  try { if (assistant.tick()) publishAssistant() }
+  catch (e) { publishAssistant('',failed(e)) }
+},1000).unref()
 let preferred = process.argv.includes('--classic') ? 'classic' : process.env.MONIKA_PET_MODEL
 if (!preferred && fs.existsSync(selection)) {
   try { preferred = fs.readFileSync(selection, 'utf8').trim() } catch { /* Use the installed model. */ }
